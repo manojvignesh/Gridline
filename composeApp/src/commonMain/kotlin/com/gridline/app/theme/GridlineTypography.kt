@@ -3,6 +3,7 @@ package com.gridline.app.theme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -164,38 +165,47 @@ object GridlineTypographyTokens {
 
 @Composable
 internal fun rememberGridlineTypographySet(): GridlineTypographySet {
-    val manrope = FontFamily(
-        Font(Res.font.manrope_medium, FontWeight.Medium),
-        Font(Res.font.manrope_semibold, FontWeight.SemiBold),
-        Font(Res.font.manrope_bold, FontWeight.Bold),
-    )
-    val commissioner = FontFamily(
-        Font(Res.font.commissioner_regular, FontWeight.Normal),
-        Font(Res.font.commissioner_medium, FontWeight.Medium),
-        Font(Res.font.commissioner_semibold, FontWeight.SemiBold),
-    )
-    val redHatMono = FontFamily(
-        Font(Res.font.red_hat_mono_medium, FontWeight.Medium),
-        Font(Res.font.red_hat_mono_semibold, FontWeight.SemiBold),
-    )
+    val manropeMedium = Font(Res.font.manrope_medium, FontWeight.Medium)
+    val manropeSemiBold = Font(Res.font.manrope_semibold, FontWeight.SemiBold)
+    val manropeBold = Font(Res.font.manrope_bold, FontWeight.Bold)
+    val commissionerRegular = Font(Res.font.commissioner_regular, FontWeight.Normal)
+    val commissionerMedium = Font(Res.font.commissioner_medium, FontWeight.Medium)
+    val commissionerSemiBold = Font(Res.font.commissioner_semibold, FontWeight.SemiBold)
+    val redHatMonoMedium = Font(Res.font.red_hat_mono_medium, FontWeight.Medium)
+    val redHatMonoSemiBold = Font(Res.font.red_hat_mono_semibold, FontWeight.SemiBold)
 
-    return GridlineTypographySet(
-        displayLgMobile = DefaultTypographySet.displayLgMobile.copy(fontFamily = manrope),
-        headlineLgMobile = DefaultTypographySet.headlineLgMobile.copy(fontFamily = manrope),
-        headlineMd = DefaultTypographySet.headlineMd.copy(fontFamily = manrope),
-        titleLg = DefaultTypographySet.titleLg.copy(fontFamily = manrope),
-        titleMd = DefaultTypographySet.titleMd.copy(fontFamily = manrope),
-        bodyLg = DefaultTypographySet.bodyLg.copy(fontFamily = commissioner),
-        bodyMd = DefaultTypographySet.bodyMd.copy(fontFamily = commissioner),
-        labelLg = DefaultTypographySet.labelLg.copy(fontFamily = commissioner),
-        labelMd = DefaultTypographySet.labelMd.copy(fontFamily = commissioner),
-        labelSm = DefaultTypographySet.labelSm.copy(fontFamily = commissioner),
-        monoMd = DefaultTypographySet.monoMd.copy(fontFamily = redHatMono),
-        monoSm = DefaultTypographySet.monoSm.copy(fontFamily = redHatMono),
-        gridDigit = DefaultTypographySet.gridDigit.copy(fontFamily = manrope),
-        gridNormalDigit = DefaultTypographySet.gridNormalDigit.copy(fontFamily = manrope),
-        gridCandidate = DefaultTypographySet.gridCandidate.copy(fontFamily = manrope),
-    )
+    return remember(
+        manropeMedium,
+        manropeSemiBold,
+        manropeBold,
+        commissionerRegular,
+        commissionerMedium,
+        commissionerSemiBold,
+        redHatMonoMedium,
+        redHatMonoSemiBold,
+    ) {
+        val manrope = FontFamily(manropeMedium, manropeSemiBold, manropeBold)
+        val commissioner = FontFamily(commissionerRegular, commissionerMedium, commissionerSemiBold)
+        val redHatMono = FontFamily(redHatMonoMedium, redHatMonoSemiBold)
+
+        GridlineTypographySet(
+            displayLgMobile = DefaultTypographySet.displayLgMobile.copy(fontFamily = manrope),
+            headlineLgMobile = DefaultTypographySet.headlineLgMobile.copy(fontFamily = manrope),
+            headlineMd = DefaultTypographySet.headlineMd.copy(fontFamily = manrope),
+            titleLg = DefaultTypographySet.titleLg.copy(fontFamily = manrope),
+            titleMd = DefaultTypographySet.titleMd.copy(fontFamily = manrope),
+            bodyLg = DefaultTypographySet.bodyLg.copy(fontFamily = commissioner),
+            bodyMd = DefaultTypographySet.bodyMd.copy(fontFamily = commissioner),
+            labelLg = DefaultTypographySet.labelLg.copy(fontFamily = commissioner),
+            labelMd = DefaultTypographySet.labelMd.copy(fontFamily = commissioner),
+            labelSm = DefaultTypographySet.labelSm.copy(fontFamily = commissioner),
+            monoMd = DefaultTypographySet.monoMd.copy(fontFamily = redHatMono),
+            monoSm = DefaultTypographySet.monoSm.copy(fontFamily = redHatMono),
+            gridDigit = DefaultTypographySet.gridDigit.copy(fontFamily = manrope),
+            gridNormalDigit = DefaultTypographySet.gridNormalDigit.copy(fontFamily = manrope),
+            gridCandidate = DefaultTypographySet.gridCandidate.copy(fontFamily = manrope),
+        )
+    }
 }
 
 internal fun GridlineTypographySet.toMaterialTypography(): Typography = Typography(
