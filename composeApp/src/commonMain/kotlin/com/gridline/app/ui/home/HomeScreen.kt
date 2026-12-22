@@ -26,7 +26,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -269,7 +268,7 @@ fun HomeScreen(
             HomeNavCard(
                 icon = GridlineIcons.Stats,
                 title = "Stats & History",
-                subtitle = "Completed count, best times, and saved seeds",
+                subtitle = "Times, counts, and saved seeds",
                 onClick = onOpenStats,
             )
             HomeNavCard(
@@ -581,25 +580,15 @@ private fun ReplaceActiveGameDialog(
                     horizontalArrangement = Arrangement.spacedBy(GridlineSpacing.gutterSm),
                 ) {
                     TactileSecondaryButton(
-                        text = "Keep Playing",
+                        text = "Cancel",
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     )
                     TactilePrimaryButton(
-                        text = "Replace",
+                        text = "Start New",
                         onClick = onConfirmReplace,
                         modifier = Modifier.weight(1f),
                     )
-                }
-                Spacer(modifier = Modifier.height(GridlineSpacing.gutterXs))
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    TextButton(onClick = onDismiss) {
-                        Text(
-                            text = "Cancel",
-                            style = GridlineTypographyTokens.labelMd,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         }
