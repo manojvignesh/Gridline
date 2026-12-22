@@ -136,7 +136,6 @@ data class GameUiState(
         inputMode = inputMode,
         hintCellIndex = hintCellIndex,
         updatedAtEpochMs = nowMs,
-        autoCandidates = autoCandidates,
         autoCandidateExcluded = autoCandidateExcluded,
     )
 
@@ -149,7 +148,6 @@ data class GameUiState(
         mistakesCount = mistakesCount,
         inputMode = inputMode,
         hintCellIndex = hintCellIndex,
-        autoCandidates = autoCandidates,
         autoCandidateExcluded = autoCandidateExcluded,
         manualPaused = manualPaused,
     )
@@ -168,7 +166,6 @@ data class ActiveGamePersistenceKey(
     val mistakesCount: Int,
     val inputMode: InputMode,
     val hintCellIndex: Int?,
-    val autoCandidates: Boolean,
     val autoCandidateExcluded: List<Int>,
     val manualPaused: Boolean,
 )
@@ -215,12 +212,17 @@ object BoardDerivation {
         return count
     }
 
-    fun completedDigits(effectiveValues: IntArray): Set<Int> {
+    fun digitCounts(effectiveValues: IntArray): IntArray {
         val counts = IntArray(10)
         for (i in effectiveValues.indices) {
             val v = effectiveValues[i]
             if (v in 1..9) counts[v]++
         }
+        return counts
+    }
+
+    fun completedDigits(effectiveValues: IntArray): Set<Int> {
+        val counts = digitCounts(effectiveValues)
         val result = mutableSetOf<Int>()
         for (digit in 1..9) {
             if (counts[digit] == BoardGeometry.SIZE) {

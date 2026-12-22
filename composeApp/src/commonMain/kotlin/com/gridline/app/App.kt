@@ -1,10 +1,10 @@
 package com.gridline.app
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -33,20 +33,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.gridline.app.data.GridlineRepository
-import com.gridline.app.domain.ActiveGame
+import com.gridline.app.domain.ActiveGamePersistenceKey
 import com.gridline.app.domain.AppRoute
 import com.gridline.app.domain.GameReducer
 import com.gridline.app.domain.GameUiState
 import com.gridline.app.domain.ThemeMode
 import com.gridline.app.engine.BoardGeometry
 import com.gridline.app.engine.Difficulty
+import com.gridline.app.engine.GeneratedPuzzle
 import com.gridline.app.engine.PuzzleGenerator
 import com.gridline.app.platform.KeyValueStorage
 import com.gridline.app.platform.PlatformSharer
 import com.gridline.app.platform.PlatformSoundPlayer
+import com.gridline.app.theme.GridlineMotion
 import com.gridline.app.theme.GridlineTheme
 import com.gridline.app.ui.components.LocalHapticEnabled
 import com.gridline.app.ui.game.GameScreen
+import com.gridline.app.ui.game.LocalBoardTextCache
+import com.gridline.app.ui.game.rememberBoardTextCache
 import com.gridline.app.ui.home.HomeScreen
 import com.gridline.app.ui.home.PendingStartAction
 import com.gridline.app.ui.settings.SettingsScreen
@@ -60,6 +64,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private fun AppRoute.transitionDepth(): Int = when (this) {
@@ -69,6 +75,61 @@ private fun AppRoute.transitionDepth(): Int = when (this) {
     AppRoute.SETTINGS -> 2
 }
 
+/**
+ * Thread-safe monotonic write gate for `active_game.json`.
+ * Guarantees a pending debounced save can never overwrite a newer flush or completion delete,
+ * and avoids redundant debounced saves immediately after `flushActiveSnapshotNow`.
+ */
+private class ActiveGameWriteGate {
+    private val mutex = Mutex()
+    @kotlin.concurrent.Volatile
+    private var epoch: Long = 0L
+    @kotlin.concurrent.Volatile
+    private var lastFlushedKey: ActiveGamePersistenceKey? = null
+
+    fun nextEpoch(): Long = ++epoch
+
+    fun recordFlush(key: ActiveGamePersistenceKey) {
+        lastFlushedKey = key
+    }
+
+    fun nextEpochAndRecordFlush(key: ActiveGamePersistenceKey): Long {
+        lastFlushedKey = key
+        return ++epoch
+    }
+
+    fun nextEpochAndClearFlush(): Long {
+        lastFlushedKey = null
+        return ++epoch
+    }
+
+    fun isAlreadyFlushed(key: ActiveGamePersistenceKey): Boolean = lastFlushedKey == key
+
+    suspend fun saveIfCurrent(
+        expectedEpoch: Long,
+        flushedKey: ActiveGamePersistenceKey? = null,
+        block: () -> Unit,
+    ) {
+        mutex.withLock {
+            if (epoch == expectedEpoch) {
+                block()
+                if (flushedKey != null) lastFlushedKey = flushedKey
+            }
+        }
+    }
+
+    suspend fun clearIfCurrent(
+        expectedEpoch: Long,
+        block: () -> Unit,
+    ) {
+        mutex.withLock {
+            if (epoch == expectedEpoch) {
+                block()
+            }
+        }
+    }
+}
+
 @Composable
 fun GridlineApp(
     storage: KeyValueStorage,
@@ -76,7 +137,7 @@ fun GridlineApp(
     soundPlayer: PlatformSoundPlayer,
     currentTimeEpochMs: () -> Long,
     ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    appVersion: String = "0.1.0",
+    appVersion: String = "0.2.0",
     onRegisterBackgroundHook: ((() -> Unit) -> Unit) = {},
     onRegisterBackHandler: ((() -> Boolean) -> Unit) = {},
     onDarkThemeChanged: (Boolean) -> Unit = {},
@@ -105,9 +166,14 @@ fun GridlineApp(
     var showCheckDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
+    var generatingDifficulty by remember { mutableStateOf<Difficulty?>(null) }
     var pendingReplaceAction by remember { mutableStateOf<PendingStartAction?>(null) }
     var lastHandledCompletionId by remember { mutableStateOf<String?>(null) }
     var idCounter by remember { mutableLongStateOf(0L) }
+
+    // Serialized active_game.json persistence: prevents debounced saves from racing clearActiveGame()
+    // and skips redundant debounced writes right after an immediate flush.
+    val activeGameWriteGate = remember { ActiveGameWriteGate() }
     val pendingSaveJob = remember { mutableStateOf<Job?>(null) }
 
     // Keep latest values accessible inside stable remember'd callbacks.
@@ -125,30 +191,31 @@ fun GridlineApp(
         lastGameState = gameState
     }
 
-    // Cache givens count off the main thread ONLY while on HOME route so Game ticks/taps never touch it.
-    var cachedActiveSeed by remember { mutableStateOf<String?>(null) }
-    var cachedActiveGivens by remember { mutableStateOf<IntArray?>(null) }
+    // Cache full GeneratedPuzzle off the main thread while on HOME route so Continue enters in 0 ms.
+    var cachedActivePuzzle by remember { mutableStateOf<GeneratedPuzzle?>(null) }
     val activeSeedForHomeCache = if (route == AppRoute.HOME) activeGame?.seed else null
     LaunchedEffect(activeSeedForHomeCache) {
         if (activeSeedForHomeCache == null) return@LaunchedEffect
+        val existing = cachedActivePuzzle
+        if (existing != null && existing.seed == activeSeedForHomeCache) return@LaunchedEffect
         val inMemory = currentGameState.value
         if (inMemory != null && inMemory.seed == activeSeedForHomeCache) {
-            cachedActiveSeed = activeSeedForHomeCache
-            cachedActiveGivens = inMemory.givens.toIntArray()
+            cachedActivePuzzle = GeneratedPuzzle(
+                seed = inMemory.seed,
+                difficulty = inMemory.difficulty,
+                givens = inMemory.givens.toIntArray(),
+                solution = inMemory.solution.toIntArray(),
+            )
             return@LaunchedEffect
         }
-        if (cachedActiveSeed != activeSeedForHomeCache || cachedActiveGivens == null) {
-            val givens = withContext(Dispatchers.Default) {
-                PuzzleGenerator.generatePuzzle(activeSeedForHomeCache).givens
-            }
-            cachedActiveSeed = activeSeedForHomeCache
-            cachedActiveGivens = givens
+        cachedActivePuzzle = withContext(Dispatchers.Default) {
+            PuzzleGenerator.generatePuzzle(activeSeedForHomeCache)
         }
     }
-    val activeGameFilledCount = remember(route, activeGame, cachedActiveSeed, cachedActiveGivens) {
+    val activeGameFilledCount = remember(route, activeGame, cachedActivePuzzle) {
         if (route != AppRoute.HOME) return@remember 0
         val active = activeGame ?: return@remember 0
-        val givens = if (cachedActiveSeed == active.seed) cachedActiveGivens else null
+        val givens = cachedActivePuzzle?.takeIf { it.seed == active.seed }?.givens
         var count = 0
         for (i in 0 until BoardGeometry.CELL_COUNT) {
             if ((givens != null && givens[i] != 0) || active.userEntries[i] != 0) count++
@@ -180,10 +247,14 @@ fun GridlineApp(
                 pendingSaveJob.value?.cancel()
                 pendingSaveJob.value = null
                 val synced = syncTimerIntoState(state)
+                val key = synced.persistenceContentKey()
                 val snapshot = synced.toActiveGame(currentTimeEpochMs())
+                val epoch = activeGameWriteGate.nextEpochAndRecordFlush(key)
                 activeGame = snapshot
                 ioScope.launch {
-                    repository.saveActiveGame(snapshot)
+                    activeGameWriteGate.saveIfCurrent(epoch) {
+                        repository.saveActiveGame(snapshot)
+                    }
                 }
             }
         }
@@ -202,46 +273,58 @@ fun GridlineApp(
         val entropy = currentTimeEpochMs().toULong() xor
             ((++idCounter).toULong() * 0x9E3779B97F4A7C15UL)
         isGenerating = true
+        generatingDifficulty = difficulty
         showCheckDialog = false
         showShareDialog = false
         scope.launch {
             val puzzle = withContext(Dispatchers.Default) {
                 PuzzleGenerator.generateNewPuzzle(difficulty, currentSeen, entropy)
             }
+            cachedActivePuzzle = puzzle
             val updatedSeen = seenSeeds + puzzle.seed
             seenSeeds = updatedSeen
             ioScope.launch { repository.saveSeenSeeds(updatedSeen) }
 
-            val fresh = GameReducer.startNew(puzzle)
+            val fresh = GameReducer.startNew(
+                puzzle = puzzle,
+                autoCandidates = currentSettingsState.value.autoCandidates,
+            )
             timerSeconds = fresh.elapsedSeconds
             lastGameState = fresh
-            gameState = fresh
             flushActiveSnapshotNow(fresh)
+            gameState = fresh
             route = AppRoute.GAME
             isGenerating = false
+            generatingDifficulty = null
         }
     }
 
     fun startSeedPuzzle(canonicalSeed: String) {
         if (isGenerating) return
         isGenerating = true
+        generatingDifficulty = null
         showCheckDialog = false
         showShareDialog = false
         scope.launch {
             val puzzle = withContext(Dispatchers.Default) {
                 PuzzleGenerator.generatePuzzle(canonicalSeed)
             }
+            cachedActivePuzzle = puzzle
             val updatedSeen = seenSeeds + puzzle.seed
             seenSeeds = updatedSeen
             ioScope.launch { repository.saveSeenSeeds(updatedSeen) }
 
-            val fresh = GameReducer.startNew(puzzle)
+            val fresh = GameReducer.startNew(
+                puzzle = puzzle,
+                autoCandidates = currentSettingsState.value.autoCandidates,
+            )
             timerSeconds = fresh.elapsedSeconds
             lastGameState = fresh
-            gameState = fresh
             flushActiveSnapshotNow(fresh)
+            gameState = fresh
             route = AppRoute.GAME
             isGenerating = false
+            generatingDifficulty = null
         }
     }
 
@@ -249,10 +332,29 @@ fun GridlineApp(
         val active = activeGame ?: return
         val current = gameState
         if (current != null && current.seed == active.seed && current.completion == null) {
-            val resumed = GameReducer.setManualPaused(syncTimerIntoState(current), false)
+            val synced = syncTimerIntoState(current).copy(
+                autoCandidates = currentSettingsState.value.autoCandidates,
+            )
+            val resumed = GameReducer.setManualPaused(synced, false)
             timerSeconds = resumed.elapsedSeconds
             lastGameState = resumed
             gameState = resumed
+            route = AppRoute.GAME
+            return
+        }
+        // Zero-latency path: puzzle was pre-loaded while on HOME.
+        val cached = cachedActivePuzzle
+        if (cached != null && cached.seed == active.seed) {
+            val restored = GameReducer.restore(
+                puzzle = cached,
+                active = active,
+                startBackgroundPaused = false,
+                autoCandidates = currentSettingsState.value.autoCandidates,
+            )
+            activeGameWriteGate.recordFlush(restored.persistenceContentKey())
+            timerSeconds = restored.elapsedSeconds
+            lastGameState = restored
+            gameState = restored
             route = AppRoute.GAME
             return
         }
@@ -262,11 +364,14 @@ fun GridlineApp(
             val puzzle = withContext(Dispatchers.Default) {
                 PuzzleGenerator.generatePuzzle(active.seed)
             }
+            cachedActivePuzzle = puzzle
             val restored = GameReducer.restore(
                 puzzle = puzzle,
                 active = active,
                 startBackgroundPaused = false,
+                autoCandidates = currentSettingsState.value.autoCandidates,
             )
+            activeGameWriteGate.recordFlush(restored.persistenceContentKey())
             timerSeconds = restored.elapsedSeconds
             lastGameState = restored
             gameState = restored
@@ -417,12 +522,6 @@ fun GridlineApp(
             if (current != null) gameState = GameReducer.setInputMode(current, mode)
         }
     }
-    val onGameAutoCandidatesChange = remember {
-        { enabled: Boolean ->
-            val current = currentGameState.value
-            if (current != null) gameState = GameReducer.setAutoCandidates(current, enabled)
-        }
-    }
     val onGameUndo = remember {
         {
             val current = currentGameState.value
@@ -522,7 +621,7 @@ fun GridlineApp(
         }
     }
 
-    // Immediate persistence on completion (no debounce).
+    // Immediate serialized persistence on completion (increments write epoch so pending saves cannot overwrite).
     val completion = gameState?.completion
     LaunchedEffect(completion) {
         val currentCompletion = completion ?: return@LaunchedEffect
@@ -530,12 +629,16 @@ fun GridlineApp(
             lastHandledCompletionId = currentCompletion.record.id
             pendingSaveJob.value?.cancel()
             pendingSaveJob.value = null
+            val clearEpoch = activeGameWriteGate.nextEpochAndClearFlush()
             val updatedHistory = listOf(currentCompletion.record) + history
             history = updatedHistory
             activeGame = null
+            cachedActivePuzzle = null
             ioScope.launch {
                 repository.saveHistory(updatedHistory)
-                repository.clearActiveGame()
+                activeGameWriteGate.clearIfCurrent(clearEpoch) {
+                    repository.clearActiveGame()
+                }
             }
             if (settings.soundOnCompletion) {
                 soundPlayer.playCompletionChime()
@@ -547,19 +650,23 @@ fun GridlineApp(
     }
 
     // Debounced persistence (500ms) ONLY on durable board content changes
-    // (NOT on selectCell and NOT on 1s timer ticks!).
+    // (NOT on selectCell, NOT on 1s timer ticks, and skipped if already flushed immediately).
     val persistenceKey = remember(gameState) {
         val current = gameState
         if (current != null && current.completion == null) current.persistenceContentKey() else null
     }
     LaunchedEffect(persistenceKey) {
         val key = persistenceKey ?: return@LaunchedEffect
+        if (activeGameWriteGate.isAlreadyFlushed(key)) return@LaunchedEffect
         pendingSaveJob.value?.cancel()
+        val epoch = activeGameWriteGate.nextEpoch()
         val job = ioScope.launch {
             delay(500L)
             val latest = currentGameState.value ?: return@launch
-            if (latest.completion == null && latest.seed == key.seed) {
-                val snapshot = syncTimerIntoState(latest).toActiveGame(currentTimeEpochMs())
+            if (latest.completion != null || latest.seed != key.seed) return@launch
+            val latestKey = latest.persistenceContentKey()
+            val snapshot = syncTimerIntoState(latest).toActiveGame(currentTimeEpochMs())
+            activeGameWriteGate.saveIfCurrent(epoch, flushedKey = latestKey) {
                 repository.saveActiveGame(snapshot)
             }
         }
@@ -567,7 +674,13 @@ fun GridlineApp(
     }
 
     GridlineTheme(darkTheme = darkTheme) {
-        CompositionLocalProvider(LocalHapticEnabled provides settings.hapticFeedback) {
+        // Pre-warm board digit TextLayoutResults once at app root so HOME -> GAME does 0 measurements.
+        val boardTextCache = rememberBoardTextCache()
+
+        CompositionLocalProvider(
+            LocalHapticEnabled provides settings.hapticFeedback,
+            LocalBoardTextCache provides boardTextCache,
+        ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,
@@ -581,18 +694,24 @@ fun GridlineApp(
                         targetState = route,
                         transitionSpec = {
                             val forward = targetState.transitionDepth() >= initialState.transitionDepth()
-                            val enterOffset = if (forward) { w: Int -> w / 10 } else { w: Int -> -w / 10 }
-                            val exitOffset = if (forward) { w: Int -> -w / 10 } else { w: Int -> w / 10 }
+                            val enterOffset = if (forward) { w: Int -> (w * 0.08f).toInt() } else { w: Int -> -(w * 0.08f).toInt() }
+                            val exitOffset = if (forward) { w: Int -> -(w * 0.08f).toInt() } else { w: Int -> (w * 0.08f).toInt() }
                             (slideInHorizontally(
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                animationSpec = tween(GridlineMotion.RouteEnterMs, easing = GridlineMotion.DecelEasing),
                                 initialOffsetX = enterOffset,
-                            ) + fadeIn(tween(220, easing = FastOutSlowInEasing)))
-                                .togetherWith(
-                                    slideOutHorizontally(
-                                        animationSpec = tween(150, easing = FastOutSlowInEasing),
-                                        targetOffsetX = exitOffset,
-                                    ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
-                                )
+                            ) + fadeIn(
+                                tween(GridlineMotion.RouteEnterMs, easing = GridlineMotion.DecelEasing),
+                            ) + scaleIn(
+                                initialScale = 0.985f,
+                                animationSpec = tween(GridlineMotion.RouteEnterMs, easing = GridlineMotion.DecelEasing),
+                            )).togetherWith(
+                                slideOutHorizontally(
+                                    animationSpec = tween(GridlineMotion.RouteExitMs, easing = GridlineMotion.DecelEasing),
+                                    targetOffsetX = exitOffset,
+                                ) + fadeOut(
+                                    tween(GridlineMotion.RouteExitMs, easing = GridlineMotion.DecelEasing),
+                                ),
+                            )
                         },
                         label = "routeTransition",
                     ) { targetRoute ->
@@ -602,6 +721,7 @@ fun GridlineApp(
                                 activeGameFilledCount = activeGameFilledCount,
                                 history = history,
                                 isGenerating = isGenerating,
+                                generatingDifficulty = generatingDifficulty,
                                 pendingReplaceAction = pendingReplaceAction,
                                 onContinueGame = ::continueActiveGame,
                                 onRequestNewDifficulty = { difficulty ->
@@ -652,7 +772,6 @@ fun GridlineApp(
                                         onCellClick = onGameCellClick,
                                         onDigitClick = onGameDigitClick,
                                         onModeChange = onGameModeChange,
-                                        onAutoCandidatesChange = onGameAutoCandidatesChange,
                                         onUndo = onGameUndo,
                                         onRedo = onGameRedo,
                                         onErase = onGameErase,

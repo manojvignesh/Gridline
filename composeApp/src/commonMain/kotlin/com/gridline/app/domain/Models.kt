@@ -41,6 +41,7 @@ data class Settings(
     val highlightBox: Boolean = true,
     val highlightIdentical: Boolean = true,
     val autoCheck: Boolean = false,
+    val autoCandidates: Boolean = false,
     val soundOnCompletion: Boolean = true,
     val hapticFeedback: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -61,7 +62,6 @@ data class ActiveGame(
     val inputMode: InputMode,
     val hintCellIndex: Int?,
     val updatedAtEpochMs: Long,
-    val autoCandidates: Boolean = false,
     val autoCandidateExcluded: List<Int> = emptyList(),
 )
 

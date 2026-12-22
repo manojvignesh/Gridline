@@ -1,6 +1,7 @@
 package com.gridline.app.ui.game
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -10,6 +11,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -87,7 +94,6 @@ fun GameScreen(
     onCellClick: (Int) -> Unit,
     onDigitClick: (Int) -> Unit,
     onModeChange: (InputMode) -> Unit,
-    onAutoCandidatesChange: (Boolean) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onErase: () -> Unit,
@@ -107,11 +113,20 @@ fun GameScreen(
     val effectiveValues = remember(state.givens, state.userEntries) {
         BoardDerivation.effectiveValues(state.givens, state.userEntries)
     }
-    val completedDigits = remember(effectiveValues) {
-        BoardDerivation.completedDigits(effectiveValues)
+    val digitCounts = remember(effectiveValues) {
+        BoardDerivation.digitCounts(effectiveValues)
     }
     val filledCellsCount = remember(effectiveValues) {
         BoardDerivation.filledCellsCount(effectiveValues)
+    }
+
+    // Brief calm pause after solving cell #81 so the radial completion wave finishes before modal entry.
+    var showCompletionModal by remember(state.completion?.record?.id) { mutableStateOf(false) }
+    LaunchedEffect(state.completion?.record?.id) {
+        if (state.completion != null) {
+            delay(380L)
+            showCompletionModal = true
+        }
     }
 
     // Auto-dismiss clean-check toast after a calm interval.
@@ -125,11 +140,11 @@ fun GameScreen(
     Box(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val boardSide = (maxWidth - GridlineSpacing.pageMargin * 2).coerceAtLeast(0.dp)
-            // Minimum height needed without scrolling:
-            // top bar (48) + board + utility (56) + toggle+checkbox (98) + keypad (116) + spacing/padding (~64)
-            val minNoScrollHeight = boardSide + 382.dp
+            // Minimum height needed without scrolling (cleaner after moving Auto candidates to Settings):
+            // top bar (48) + board + utility (56) + toggle (48) + keypad (120) + spacing/padding (~62)
+            val minNoScrollHeight = boardSide + 334.dp
             val needsScroll = maxHeight < minNoScrollHeight
-            val sectionGap = if (maxHeight < boardSide + 400.dp) 8.dp else GridlineSpacing.gutterMd
+            val sectionGap = if (maxHeight < boardSide + 368.dp) 10.dp else GridlineSpacing.gutterMd
 
             val contentModifier = Modifier
                 .fillMaxSize()
@@ -183,6 +198,10 @@ fun GameScreen(
                     }
                 }
 
+                if (!needsScroll) {
+                    Spacer(modifier = Modifier.weight(0.4f))
+                }
+
                 // 9x9 Sudoku Board (single-Canvas renderer + instant touch-down selection)
                 SudokuBoard(
                     state = state,
@@ -207,29 +226,20 @@ fun GameScreen(
                     onCheck = onOpenCheck,
                 )
 
-                // Normal / Candidate sliding pill toggle + Auto candidates checkbox
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    InputModeToggle(
-                        mode = state.inputMode,
-                        onModeChange = onModeChange,
-                    )
-                    AutoCandidatesCheckbox(
-                        checked = state.autoCandidates,
-                        onCheckedChange = onAutoCandidatesChange,
-                    )
-                }
+                // Normal / Candidate sliding pill toggle (Auto candidates lives in Settings)
+                InputModeToggle(
+                    mode = state.inputMode,
+                    onModeChange = onModeChange,
+                )
 
                 // 5 + 4 ergonomic Number Pad
                 SudokuKeypad(
                     mode = state.inputMode,
-                    completedDigits = completedDigits,
+                    digitCounts = digitCounts,
                     onDigitClick = onDigitClick,
                 )
 
-                Spacer(modifier = Modifier.height(GridlineSpacing.gutterXs))
+                Spacer(modifier = Modifier.height(GridlineSpacing.gutterSm))
             }
         }
 
@@ -424,13 +434,15 @@ fun GameScreen(
         )
     }
 
-    state.completion?.let { completion ->
-        PuzzleCompleteDialog(
-            summary = completion,
-            onShare = onOpenShare,
-            onNewPuzzle = onNewPuzzleSameDifficulty,
-            onBackToHome = onBack,
-        )
+    if (showCompletionModal) {
+        state.completion?.let { completion ->
+            PuzzleCompleteDialog(
+                summary = completion,
+                onShare = onOpenShare,
+                onNewPuzzle = onNewPuzzleSameDifficulty,
+                onBackToHome = onBack,
+            )
+        }
     }
 }
 
@@ -709,11 +721,10 @@ private fun PuzzleCompleteDialog(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(GridlineSpacing.gutterMd),
         ) {
-            Icon(
-                imageVector = GridlineIcons.CheckCircle,
-                contentDescription = null,
-                tint = ext.success,
-                modifier = Modifier.size(40.dp),
+            AnimatedCompletionCheck(
+                circleColor = ext.successContainer,
+                strokeColor = ext.success,
+                modifier = Modifier.size(56.dp),
             )
             Text(
                 text = "Puzzle complete",
@@ -786,6 +797,50 @@ private fun PuzzleCompleteDialog(
                 text = "Back to Home",
                 onClick = onBackToHome,
                 modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AnimatedCompletionCheck(
+    circleColor: androidx.compose.ui.graphics.Color,
+    strokeColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 360, easing = GridlineMotion.DecelEasing),
+        )
+    }
+    Canvas(modifier = modifier) {
+        val side = size.minDimension
+        val p = progress.value
+        val circleScale = (p / 0.45f).coerceIn(0f, 1f)
+        drawCircle(
+            color = circleColor,
+            radius = (side * 0.5f) * circleScale,
+        )
+        val checkT = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        if (checkT > 0f) {
+            val fullPath = Path().apply {
+                moveTo(side * 0.30f, side * 0.52f)
+                lineTo(side * 0.44f, side * 0.66f)
+                lineTo(side * 0.71f, side * 0.37f)
+            }
+            val measure = PathMeasure().apply { setPath(fullPath, false) }
+            val segment = Path()
+            measure.getSegment(0f, measure.length * checkT, segment, true)
+            drawPath(
+                path = segment,
+                color = strokeColor,
+                style = Stroke(
+                    width = side * 0.085f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
             )
         }
     }

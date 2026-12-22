@@ -1,12 +1,12 @@
 package com.gridline.app.ui.stats
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import com.gridline.app.theme.GridlineMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -120,9 +120,9 @@ fun StatsScreen(
                 .fillMaxWidth()
                 .weight(1f),
             transitionSpec = {
-                (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.985f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
-                    .togetherWith(fadeOut(tween(120, easing = FastOutSlowInEasing)))
+                (fadeIn(tween(200, easing = GridlineMotion.DecelEasing)) +
+                    scaleIn(initialScale = 0.985f, animationSpec = tween(200, easing = GridlineMotion.DecelEasing)))
+                    .togetherWith(fadeOut(tween(130, easing = GridlineMotion.DecelEasing)))
             },
             label = "statsFilterContent",
         ) { activeFilter ->

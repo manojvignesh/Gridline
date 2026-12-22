@@ -1,7 +1,6 @@
 package com.gridline.app.ui.game
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -22,9 +21,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -202,7 +198,7 @@ fun InputModeToggle(
     val targetIndex = if (isCandidate) 1f else 0f
     val slideFraction by animateFloatAsState(
         targetValue = targetIndex,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        animationSpec = GridlineMotion.detentSpring(),
         label = "modeThumbSlide",
     )
 
@@ -213,12 +209,12 @@ fun InputModeToggle(
 
     val thumbBg by animateColorAsState(
         targetValue = if (isCandidate) candidateBg else normalBg,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 160, easing = GridlineMotion.DecelEasing),
         label = "modeThumbBg",
     )
     val dashAlpha by animateFloatAsState(
         targetValue = if (isCandidate) 1f else 0f,
-        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 140, easing = GridlineMotion.DecelEasing),
         label = "modeDashAlpha",
     )
     val dashStroke = remember(density) {
@@ -309,7 +305,7 @@ private fun ModeSegmentLabel(
     val scheme = MaterialTheme.colorScheme
     val fg by animateColorAsState(
         targetValue = if (isSelected) selectedFg else scheme.onSurfaceVariant,
-        animationSpec = tween(GridlineMotion.StateChangeMs, easing = FastOutSlowInEasing),
+        animationSpec = tween(GridlineMotion.StateChangeMs, easing = GridlineMotion.DecelEasing),
         label = "modeSegmentFg",
     )
     val interactionSource = remember { MutableInteractionSource() }
@@ -340,7 +336,7 @@ private fun ModeSegmentLabel(
 @Composable
 fun SudokuKeypad(
     mode: InputMode,
-    completedDigits: Set<Int>,
+    digitCounts: IntArray,
     onDigitClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -362,10 +358,11 @@ fun SudokuKeypad(
             horizontalArrangement = Arrangement.spacedBy(GridlineSpacing.gutterSm),
         ) {
             for (digit in 1..5) {
+                val remaining = (9 - digitCounts.getOrElse(digit) { 0 }).coerceIn(0, 9)
                 KeypadKey(
                     digit = digit,
                     mode = mode,
-                    isCompleted = digit in completedDigits,
+                    remainingCount = remaining,
                     dashStroke = dashStroke,
                     onClick = { onDigitClick(digit) },
                     modifier = Modifier.weight(1f),
@@ -379,10 +376,11 @@ fun SudokuKeypad(
             // Centered 4-key row keeping each key aligned to the exact width of row 1.
             Spacer(modifier = Modifier.weight(0.5f))
             for (digit in 6..9) {
+                val remaining = (9 - digitCounts.getOrElse(digit) { 0 }).coerceIn(0, 9)
                 KeypadKey(
                     digit = digit,
                     mode = mode,
-                    isCompleted = digit in completedDigits,
+                    remainingCount = remaining,
                     dashStroke = dashStroke,
                     onClick = { onDigitClick(digit) },
                     modifier = Modifier.weight(1f),
@@ -397,7 +395,7 @@ fun SudokuKeypad(
 private fun KeypadKey(
     digit: Int,
     mode: InputMode,
-    isCompleted: Boolean,
+    remainingCount: Int,
     dashStroke: Stroke,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -410,6 +408,7 @@ private fun KeypadKey(
     val pressed by interactionSource.collectIsPressedAsState()
 
     val isCandidate = mode == InputMode.CANDIDATE
+    val isCompleted = remainingCount == 0
     val targetBg = when {
         isCandidate -> ext.surfaceContainerLow
         isDark -> ext.surfaceContainer
@@ -421,13 +420,18 @@ private fun KeypadKey(
 
     val bg by animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(GridlineMotion.StateChangeMs, easing = FastOutSlowInEasing),
+        animationSpec = tween(GridlineMotion.StateChangeMs, easing = GridlineMotion.DecelEasing),
         label = "keyBg",
     )
     val fg by animateColorAsState(
         targetValue = targetFg,
-        animationSpec = tween(GridlineMotion.StateChangeMs, easing = FastOutSlowInEasing),
+        animationSpec = tween(GridlineMotion.StateChangeMs, easing = GridlineMotion.DecelEasing),
         label = "keyFg",
+    )
+    val keyAlpha by animateFloatAsState(
+        targetValue = if (isCompleted) 0.44f else 1f,
+        animationSpec = tween(durationMillis = 180, easing = GridlineMotion.DecelEasing),
+        label = "keyAlpha",
     )
 
     val lipPx = remember(density) { with(density) { 2.dp.toPx() } }
@@ -438,12 +442,20 @@ private fun KeypadKey(
             isCandidate && pressed -> candidatePressTyPx
             else -> 0f
         },
-        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        animationSpec = if (pressed) {
+            tween(durationMillis = 45, easing = GridlineMotion.DecelEasing)
+        } else {
+            GridlineMotion.detentSpring()
+        },
         label = "keyTy",
     )
     val keyScale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        targetValue = if (pressed) 0.955f else 1f,
+        animationSpec = if (pressed) {
+            tween(durationMillis = 45, easing = GridlineMotion.DecelEasing)
+        } else {
+            GridlineMotion.detentSpring()
+        },
         label = "keyScale",
     )
 
@@ -456,18 +468,23 @@ private fun KeypadKey(
         )
     } else {
         GridlineTypographyTokens.headlineMd.copy(
-            fontSize = 22.sp,
-            lineHeight = 24.sp,
+            fontSize = 21.sp,
+            lineHeight = 22.sp,
             fontWeight = FontWeight.Bold,
         )
     }
+    val remainingStyle = GridlineTypographyTokens.labelSm.copy(
+        fontSize = 9.5.sp,
+        lineHeight = 10.sp,
+        fontFeatureSettings = "tnum",
+    )
 
-    // Fixed 54.dp outer height prevents any jump when switching Normal <-> Candidate.
+    // Fixed 56.dp outer height prevents any jump when switching Normal <-> Candidate.
     Box(
         modifier = modifier
-            .height(54.dp)
+            .height(56.dp)
             .graphicsLayer {
-                alpha = if (isCompleted) 0.6f else 1f
+                alpha = keyAlpha
                 scaleX = keyScale
                 scaleY = keyScale
             }
@@ -483,7 +500,7 @@ private fun KeypadKey(
                 contentDescription = if (isCandidate) {
                     if (isCompleted) "Candidate $digit, all placed" else "Candidate $digit"
                 } else {
-                    if (isCompleted) "Enter $digit, all placed" else "Enter $digit"
+                    if (isCompleted) "Enter $digit, all placed" else "Enter $digit, $remainingCount left"
                 }
             },
     ) {
@@ -518,62 +535,37 @@ private fun KeypadKey(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = digit.toString(),
-                style = digitStyle,
-                color = fg,
-                maxLines = 1,
-                softWrap = false,
-            )
+            if (isCandidate) {
+                Text(
+                    text = digit.toString(),
+                    style = digitStyle,
+                    color = fg,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = digit.toString(),
+                        style = digitStyle,
+                        color = fg,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    if (!isCompleted) {
+                        Text(
+                            text = remainingCount.toString(),
+                            style = remainingStyle,
+                            color = scheme.onSurfaceVariant.copy(alpha = 0.62f),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
         }
-    }
-}
-
-@Composable
-fun AutoCandidatesCheckbox(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val hapticTick = rememberHapticTick()
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(GridlineShapes.md)
-            .toggleable(
-                value = checked,
-                interactionSource = interactionSource,
-                indication = ripple(),
-                role = Role.Checkbox,
-                onValueChange = { next ->
-                    hapticTick()
-                    onCheckedChange(next)
-                },
-            )
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = null,
-            colors = CheckboxDefaults.colors(
-                checkedColor = scheme.primary,
-                checkmarkColor = scheme.onPrimary,
-                uncheckedColor = scheme.outline,
-            ),
-        )
-        Text(
-            text = "Auto candidates",
-            style = GridlineTypographyTokens.labelLg,
-            color = if (checked) scheme.onSurface else scheme.onSurfaceVariant,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }

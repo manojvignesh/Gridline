@@ -1,5 +1,8 @@
 package com.gridline.app.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
@@ -32,7 +35,14 @@ object GridlineSpacing {
 }
 
 object GridlineMotion {
-    const val StateChangeMs = 100
+    const val StateChangeMs = 110
     const val SurfaceEnterMs = 240
-    const val SurfaceExitMs = 150
+    const val SurfaceExitMs = 160
+    const val RouteEnterMs = 240
+    const val RouteExitMs = 160
+    val DecelEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    fun <T> detentSpring() = spring<T>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow,
+    )
 }

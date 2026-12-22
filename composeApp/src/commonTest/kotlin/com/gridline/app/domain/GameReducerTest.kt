@@ -212,7 +212,7 @@ class GameReducerTest {
     @Test
     fun autoCandidates_computesLegalCandidatesAndUpdatesLiveWithoutLeakingCorrectness() {
         val start = GameReducer.startNew(samplePuzzle)
-        val autoOn = GameReducer.setAutoCandidates(start, true)
+        val autoOn = GameReducer.applySettingsChange(start, Settings(autoCandidates = false), Settings(autoCandidates = true))
         assertTrue(autoOn.autoCandidates)
 
         val initialLegal = LogicalSolver.computeLegalCandidates(samplePuzzle.givens)
@@ -286,8 +286,8 @@ class GameReducerTest {
         val originalManual = state.candidates
         val expectedAutoA = LogicalSolver.computeLegalCandidates(samplePuzzle.givens)[cellA]
 
-        // Toggle auto candidates ON -> displays auto candidates without modifying manual notes.
-        val autoOn = GameReducer.setAutoCandidates(state, true)
+        // Toggle auto candidates ON via Settings -> displays auto candidates without modifying manual notes.
+        val autoOn = GameReducer.applySettingsChange(state, Settings(autoCandidates = false), Settings(autoCandidates = true))
         assertEquals(originalManual, autoOn.candidates)
         assertEquals(expectedAutoA, autoOn.displayedCandidates(cellA))
 
@@ -296,14 +296,14 @@ class GameReducerTest {
         val afterMove = GameReducer.enterDigit(
             autoOn.copy(selectedIndex = cellC, inputMode = InputMode.NORMAL),
             samplePuzzle.solution[cellC],
-            settings,
+            settings.copy(autoCandidates = true),
             emptyList(),
             103L,
         ) { "id-4" }
         assertEquals(originalManual, afterMove.candidates)
 
-        // Toggle back OFF -> exact original manual notes restored.
-        val autoOff = GameReducer.setAutoCandidates(afterMove, false)
+        // Toggle back OFF via Settings -> exact original manual notes restored.
+        val autoOff = GameReducer.applySettingsChange(afterMove, Settings(autoCandidates = true), Settings(autoCandidates = false))
         assertEquals(originalManual, autoOff.candidates)
         assertEquals(originalManual[cellA], autoOff.displayedCandidates(cellA))
         assertEquals(originalManual[cellB], autoOff.displayedCandidates(cellB))
@@ -765,25 +765,29 @@ class GameReducerTest {
     }
 
     @Test
-    fun autoCandidates_persistedThroughToActiveGameAndRestore() {
+    fun autoCandidates_exclusionsPersistedThroughToActiveGameAndSettingAppliedOnRestore() {
         val emptyIdx = firstEmptyIndex()
         val excludedBit = BoardGeometry.digitBit(3)
-        val state = GameReducer.startNew(samplePuzzle).copy(
-            autoCandidates = true,
+        val state = GameReducer.startNew(samplePuzzle, autoCandidates = true).copy(
             autoCandidateExcluded = List(81) { if (it == emptyIdx) excludedBit else 0 },
         )
 
         val active = state.toActiveGame(nowMs = 1234L)
-        assertTrue(active.autoCandidates)
         assertEquals(excludedBit, active.autoCandidateExcluded[emptyIdx])
 
-        val restored = GameReducer.restore(samplePuzzle, active)
-        assertTrue(restored.autoCandidates)
-        assertEquals(excludedBit, restored.autoCandidateExcluded[emptyIdx])
+        // Restore with Settings.autoCandidates = true preserves autoCandidates and exclusions.
+        val restoredOn = GameReducer.restore(samplePuzzle, active, autoCandidates = true)
+        assertTrue(restoredOn.autoCandidates)
+        assertEquals(excludedBit, restoredOn.autoCandidateExcluded[emptyIdx])
+
+        // Restore with Settings.autoCandidates = false respects Settings while keeping exclusions intact.
+        val restoredOff = GameReducer.restore(samplePuzzle, active, autoCandidates = false)
+        assertFalse(restoredOff.autoCandidates)
+        assertEquals(excludedBit, restoredOff.autoCandidateExcluded[emptyIdx])
 
         // Legacy snapshot with empty autoCandidateExcluded restores cleanly to zeros.
-        val legacyActive = active.copy(autoCandidates = false, autoCandidateExcluded = emptyList())
-        val restoredLegacy = GameReducer.restore(samplePuzzle, legacyActive)
+        val legacyActive = active.copy(autoCandidateExcluded = emptyList())
+        val restoredLegacy = GameReducer.restore(samplePuzzle, legacyActive, autoCandidates = false)
         assertFalse(restoredLegacy.autoCandidates)
         assertEquals(List(81) { 0 }, restoredLegacy.autoCandidateExcluded)
     }

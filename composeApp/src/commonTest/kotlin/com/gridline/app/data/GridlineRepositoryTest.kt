@@ -53,6 +53,7 @@ class GridlineRepositoryTest {
             highlightBox = false,
             highlightIdentical = true,
             autoCheck = true,
+            autoCandidates = true,
             soundOnCompletion = false,
             hapticFeedback = true,
             themeMode = ThemeMode.DARK,
@@ -73,7 +74,6 @@ class GridlineRepositoryTest {
             inputMode = InputMode.CANDIDATE,
             hintCellIndex = 5,
             updatedAtEpochMs = 1_766_400_000_000L,
-            autoCandidates = true,
             autoCandidateExcluded = List(81) { if (it == 4) 0b100 else 0 },
         )
         repo.saveActiveGame(activeGame)
@@ -191,7 +191,6 @@ class GridlineRepositoryTest {
             inputMode = InputMode.NORMAL,
             hintCellIndex = null,
             updatedAtEpochMs = 100L,
-            autoCandidates = true,
             autoCandidateExcluded = listOf(1, 2, 3),
         )
         repo.saveActiveGame(badExcludedSize)
@@ -210,24 +209,31 @@ class GridlineRepositoryTest {
         val decoded = repo.loadSettings()
         assertEquals(false, decoded.highlightRow)
         assertEquals(true, decoded.autoCheck)
+        assertEquals(false, decoded.autoCandidates)
         assertEquals(ThemeMode.DARK, decoded.themeMode)
         assertEquals(true, decoded.highlightColumn)
     }
 
     @Test
-    fun legacyActiveGameWithoutAutoCandidates_decodesWithDefaultOff() {
+    fun legacyActiveGameWithAutoCandidatesKey_decodesSafelyWithoutDataLoss() {
         val storage = FakeStorage()
         val repo = GridlineRepository(storage)
-        val zeros = List(81) { 0 }.joinToString(",")
+        val entries = MutableList(81) { if (it == 3) 7 else 0 }.joinToString(",")
+        val cands = MutableList(81) { if (it == 4) 0b101 else 0 }.joinToString(",")
         val falses = List(81) { false }.joinToString(",")
+        val excluded = MutableList(81) { if (it == 5) 0b10 else 0 }.joinToString(",")
         storage.putRaw(
             GridlineRepository.ACTIVE_GAME_KEY,
-            """{"seed":"E-4M9K2P","difficulty":"EASY","userEntries":[$zeros],"candidates":[$zeros],"errorFlags":[$falses],"elapsedSeconds":42,"hintsUsed":0,"mistakesCount":0,"selectedIndex":null,"inputMode":"NORMAL","hintCellIndex":null,"updatedAtEpochMs":1000}""",
+            """{"seed":"E-4M9K2P","difficulty":"EASY","userEntries":[$entries],"candidates":[$cands],"errorFlags":[$falses],"elapsedSeconds":42,"hintsUsed":1,"mistakesCount":0,"selectedIndex":3,"inputMode":"CANDIDATE","hintCellIndex":null,"updatedAtEpochMs":1000,"autoCandidates":true,"autoCandidateExcluded":[$excluded]}""",
         )
 
         val decoded = repo.loadActiveGame()
-        assertEquals(false, decoded?.autoCandidates)
-        assertEquals(emptyList(), decoded?.autoCandidateExcluded)
+        assertEquals("E-4M9K2P", decoded?.seed)
+        assertEquals(7, decoded?.userEntries?.get(3))
+        assertEquals(0b101, decoded?.candidates?.get(4))
+        assertEquals(0b10, decoded?.autoCandidateExcluded?.get(5))
         assertEquals(42, decoded?.elapsedSeconds)
+        assertEquals(1, decoded?.hintsUsed)
+        assertEquals(InputMode.CANDIDATE, decoded?.inputMode)
     }
 }

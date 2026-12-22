@@ -44,9 +44,9 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
 
         val appVersion = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.2.0"
         } catch (_: Exception) {
-            "0.1.0"
+            "0.2.0"
         }
 
         setContent {

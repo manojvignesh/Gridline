@@ -1,9 +1,7 @@
 package com.gridline.app.ui.home
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -53,6 +53,7 @@ import com.gridline.app.domain.StatsCalculator
 import com.gridline.app.engine.BoardGeometry
 import com.gridline.app.engine.Difficulty
 import com.gridline.app.engine.SeedCodec
+import com.gridline.app.theme.GridlineMotion
 import com.gridline.app.theme.GridlineShapes
 import com.gridline.app.theme.GridlineSpacing
 import com.gridline.app.theme.GridlineTypographyTokens
@@ -78,6 +79,7 @@ fun HomeScreen(
     activeGameFilledCount: Int,
     history: List<CompletedPuzzle>,
     isGenerating: Boolean,
+    generatingDifficulty: Difficulty?,
     pendingReplaceAction: PendingStartAction?,
     onContinueGame: () -> Unit,
     onRequestNewDifficulty: (Difficulty) -> Unit,
@@ -90,12 +92,28 @@ fun HomeScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val ext = LocalGridlineColors.current
+    val density = LocalDensity.current
     var showEnterSeedDialog by remember { mutableStateOf(false) }
+
+    // Calm fast initial settle (<=220ms, never sluggish).
+    val entranceProgress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        entranceProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 220, easing = GridlineMotion.DecelEasing),
+        )
+    }
+    val settleOffsetPx = remember(density) { with(density) { 8.dp.toPx() } }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .graphicsLayer {
+                val p = entranceProgress.value
+                alpha = 0.2f + 0.8f * p
+                translationY = settleOffsetPx * (1f - p)
+            }
             .padding(horizontal = GridlineSpacing.pageMargin, vertical = GridlineSpacing.gutterXl),
     ) {
         // Brand header
@@ -219,7 +237,7 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(GridlineSpacing.gutterSm))
 
-        // 3-column Easy / Medium / Hard cards
+        // 3-column Easy / Medium / Hard cards (spinner renders cleanly inside the tapped card)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(GridlineSpacing.gutterSm),
@@ -228,6 +246,7 @@ fun HomeScreen(
                 difficulty = Difficulty.EASY,
                 subtitle = "Singles",
                 enabled = !isGenerating,
+                isLoading = generatingDifficulty == Difficulty.EASY,
                 onClick = { onRequestNewDifficulty(Difficulty.EASY) },
                 modifier = Modifier.weight(1f),
             )
@@ -235,6 +254,7 @@ fun HomeScreen(
                 difficulty = Difficulty.MEDIUM,
                 subtitle = "Balanced",
                 enabled = !isGenerating,
+                isLoading = generatingDifficulty == Difficulty.MEDIUM,
                 onClick = { onRequestNewDifficulty(Difficulty.MEDIUM) },
                 modifier = Modifier.weight(1f),
             )
@@ -242,41 +262,13 @@ fun HomeScreen(
                 difficulty = Difficulty.HARD,
                 subtitle = "Deep logic",
                 enabled = !isGenerating,
+                isLoading = generatingDifficulty == Difficulty.HARD,
                 onClick = { onRequestNewDifficulty(Difficulty.HARD) },
                 modifier = Modifier.weight(1f),
             )
         }
 
-        // Reserved spinner space so generating a puzzle never shifts navigation cards down.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(GridlineSpacing.section),
-            contentAlignment = Alignment.Center,
-        ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isGenerating,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(120)),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = scheme.primary,
-                    )
-                    Spacer(modifier = Modifier.width(GridlineSpacing.gutterSm))
-                    Text(
-                        text = "Generating puzzle...",
-                        style = GridlineTypographyTokens.bodyMd,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
+        Spacer(modifier = Modifier.height(GridlineSpacing.gutterXl))
 
         // Bottom navigation cards
         Column(verticalArrangement = Arrangement.spacedBy(GridlineSpacing.gutterMd)) {
@@ -320,6 +312,7 @@ private fun DifficultyCard(
     difficulty: Difficulty,
     subtitle: String,
     enabled: Boolean,
+    isLoading: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -335,7 +328,7 @@ private fun DifficultyCard(
     Surface(
         modifier = modifier
             .heightIn(min = 96.dp)
-            .tactilePress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.96f)
+            .tactilePress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.955f)
             .clip(GridlineShapes.xl)
             .clickable(
                 enabled = enabled,
@@ -345,8 +338,11 @@ private fun DifficultyCard(
                 onClick = onClick,
             ),
         shape = GridlineShapes.xl,
-        color = ext.surfaceContainerLow,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
+        color = if (isLoading) ext.surfaceContainer else ext.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isLoading) accentColor.copy(alpha = 0.65f) else scheme.outlineVariant,
+        ),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 16.dp),
@@ -354,11 +350,24 @@ private fun DifficultyCard(
             verticalArrangement = Arrangement.Center,
         ) {
             Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(GridlineShapes.full)
-                    .background(accentColor),
-            )
+                modifier = Modifier.size(14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = accentColor,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(GridlineShapes.full)
+                            .background(accentColor),
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(GridlineSpacing.gutterSm))
             Text(
                 text = difficulty.label,
@@ -369,7 +378,7 @@ private fun DifficultyCard(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = subtitle,
+                text = if (isLoading) "Loading..." else subtitle,
                 style = GridlineTypographyTokens.labelSm,
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,

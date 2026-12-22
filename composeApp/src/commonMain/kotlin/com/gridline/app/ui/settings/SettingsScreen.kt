@@ -37,7 +37,7 @@ fun SettingsScreen(
     onUpdateSettings: (Settings) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    appVersion: String = "0.1.0",
+    appVersion: String = "0.2.0",
 ) {
     val scheme = MaterialTheme.colorScheme
 
@@ -111,6 +111,13 @@ fun SettingsScreen(
                 description = "Flag incorrect Normal entries immediately as you play.",
                 checked = settings.autoCheck,
                 onCheckedChange = { onUpdateSettings(settings.copy(autoCheck = it)) },
+            )
+            SettingsDivider()
+            GridlineSwitchRow(
+                title = "Auto Candidates",
+                description = "Show legal candidates and update them as you place digits.",
+                checked = settings.autoCandidates,
+                onCheckedChange = { onUpdateSettings(settings.copy(autoCandidates = it)) },
             )
         }
 

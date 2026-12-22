@@ -62,6 +62,7 @@ class BoardDerivationTest {
         val effectiveValues = BoardDerivation.effectiveValues(state.givens, state.userEntries)
         assertEquals(state.filledCellsCount, BoardDerivation.filledCellsCount(effectiveValues))
         assertEquals(state.completedDigits, BoardDerivation.completedDigits(effectiveValues))
+        assertEquals(9, BoardDerivation.digitCounts(effectiveValues)[1])
         assertTrue(1 in BoardDerivation.completedDigits(effectiveValues))
     }
 

@@ -11,7 +11,10 @@ object GameReducer {
     private const val CLEAN_COLUMN_TOAST = "No mistakes in this column."
     private const val CLEAN_BOX_TOAST = "No mistakes in this box."
 
-    fun startNew(puzzle: GeneratedPuzzle): GameUiState = GameUiState(
+    fun startNew(
+        puzzle: GeneratedPuzzle,
+        autoCandidates: Boolean = false,
+    ): GameUiState = GameUiState(
         seed = puzzle.seed,
         difficulty = puzzle.difficulty,
         givens = puzzle.givens.toList(),
@@ -19,12 +22,14 @@ object GameReducer {
         userEntries = List(BoardGeometry.CELL_COUNT) { 0 },
         candidates = List(BoardGeometry.CELL_COUNT) { 0 },
         errorFlags = List(BoardGeometry.CELL_COUNT) { false },
+        autoCandidates = autoCandidates,
     )
 
     fun restore(
         puzzle: GeneratedPuzzle,
         active: ActiveGame,
         startBackgroundPaused: Boolean = false,
+        autoCandidates: Boolean = false,
     ): GameUiState {
         val givens = puzzle.givens.toList()
         val solution = puzzle.solution.toList()
@@ -57,7 +62,7 @@ object GameReducer {
             userEntries = userEntries,
             candidates = candidates,
             errorFlags = errorFlags,
-            autoCandidates = active.autoCandidates,
+            autoCandidates = autoCandidates,
             autoCandidateExcluded = autoCandidateExcluded,
             selectedIndex = active.selectedIndex?.takeIf { it in 0 until BoardGeometry.CELL_COUNT },
             hintCellIndex = active.hintCellIndex?.takeIf { it in 0 until BoardGeometry.CELL_COUNT },
@@ -77,11 +82,6 @@ object GameReducer {
 
     fun setInputMode(state: GameUiState, mode: InputMode): GameUiState =
         state.copy(inputMode = mode)
-
-    fun setAutoCandidates(state: GameUiState, enabled: Boolean): GameUiState {
-        if (state.completion != null || state.autoCandidates == enabled) return state
-        return state.copy(autoCandidates = enabled)
-    }
 
     fun enterDigit(
         state: GameUiState,
@@ -296,6 +296,7 @@ object GameReducer {
 
     fun applySettingsChange(state: GameUiState, old: Settings, new: Settings): GameUiState {
         if (state.completion != null) return state
+        val nextAutoCandidates = new.autoCandidates
         if (!old.autoCheck && new.autoCheck) {
             val nextErrors = state.errorFlags.toMutableList()
             var newlyFlagged = 0
@@ -310,7 +311,11 @@ object GameReducer {
             return state.copy(
                 errorFlags = nextErrors,
                 mistakesCount = state.mistakesCount + newlyFlagged,
+                autoCandidates = nextAutoCandidates,
             )
+        }
+        if (state.autoCandidates != nextAutoCandidates) {
+            return state.copy(autoCandidates = nextAutoCandidates)
         }
         return state
     }

@@ -1,5 +1,7 @@
 package com.gridline.app.ui.game
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -12,15 +14,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -29,6 +41,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -38,10 +51,94 @@ import com.gridline.app.domain.BoardDerivation
 import com.gridline.app.domain.GameUiState
 import com.gridline.app.domain.Settings
 import com.gridline.app.engine.BoardGeometry
+import com.gridline.app.theme.GridlineMotion
 import com.gridline.app.theme.GridlineShapes
 import com.gridline.app.theme.GridlineTypographyTokens
 import com.gridline.app.theme.LocalGridlineColors
 import com.gridline.app.ui.components.isDarkColorScheme
+import kotlin.math.PI
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlinx.coroutines.launch
+
+/**
+ * Cached glyph layout + optical ink-center offset so digits 1..9 sit dead-center
+ * inside cells and 3×3 candidate slots with zero text measurement during transitions.
+ */
+@Immutable
+class CachedGlyph(
+    val layout: TextLayoutResult,
+    val centerXOffset: Float,
+    val centerYOffset: Float,
+)
+
+@Immutable
+class BoardTextCache(
+    val given: Array<CachedGlyph>,
+    val normal: Array<CachedGlyph>,
+    val candidateRegular: Array<CachedGlyph>,
+    val candidateMatch: Array<CachedGlyph>,
+)
+
+val LocalBoardTextCache = staticCompositionLocalOf<BoardTextCache?> { null }
+
+@Composable
+fun rememberBoardTextCache(): BoardTextCache {
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val givenBaseStyle = GridlineTypographyTokens.gridDigit
+    val normalBaseStyle = GridlineTypographyTokens.gridNormalDigit
+    val candidateBaseStyle = GridlineTypographyTokens.gridCandidate
+
+    return remember(textMeasurer, density, givenBaseStyle, normalBaseStyle, candidateBaseStyle) {
+        fun buildGlyphs(style: androidx.compose.ui.text.TextStyle): Array<CachedGlyph> =
+            Array(9) { i ->
+                val layout = textMeasurer.measure(
+                    text = (i + 1).toString(),
+                    style = style,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                val bbox = if (layout.layoutInput.text.isNotEmpty()) {
+                    layout.getBoundingBox(0)
+                } else {
+                    null
+                }
+                val inkCenterX = if (bbox != null && bbox.width > 0f) {
+                    (bbox.left + bbox.right) * 0.5f
+                } else {
+                    layout.size.width * 0.5f
+                }
+                val inkCenterY = if (bbox != null && bbox.height > 0f) {
+                    (bbox.top + bbox.bottom) * 0.5f
+                } else {
+                    layout.size.height * 0.5f
+                }
+                CachedGlyph(
+                    layout = layout,
+                    centerXOffset = inkCenterX,
+                    centerYOffset = inkCenterY,
+                )
+            }
+
+        BoardTextCache(
+            given = buildGlyphs(givenBaseStyle.copy(lineHeightStyle = TightLineHeightStyle)),
+            normal = buildGlyphs(normalBaseStyle.copy(lineHeightStyle = TightLineHeightStyle)),
+            candidateRegular = buildGlyphs(
+                candidateBaseStyle.copy(
+                    fontWeight = FontWeight.Medium,
+                    lineHeightStyle = TightLineHeightStyle,
+                ),
+            ),
+            candidateMatch = buildGlyphs(
+                candidateBaseStyle.copy(
+                    fontWeight = FontWeight.Bold,
+                    lineHeightStyle = TightLineHeightStyle,
+                ),
+            ),
+        )
+    }
+}
 
 /**
  * Pure geometry helper mapping pixel coordinates <-> cell indices identically
@@ -79,6 +176,34 @@ private class BoardGridMetrics(
     }
 }
 
+private enum class ShimmerUnitKind { ROW, COL, BOX }
+
+private data class ShimmerUnit(val kind: ShimmerUnitKind, val index: Int)
+
+/**
+ * Checks conflict-free completed units (digits 1..9 with zero duplicates and zero error flags).
+ * Intentionally ignores `solution` so Auto-check OFF never leaks correctness.
+ */
+private fun conflictFreeCompletedUnits(
+    effectiveValues: IntArray,
+    errorFlags: List<Boolean>,
+): Set<ShimmerUnit> {
+    val result = mutableSetOf<ShimmerUnit>()
+    fun isComplete(indices: IntArray): Boolean {
+        var mask = 0
+        for (idx in indices) {
+            val v = effectiveValues[idx]
+            if (v !in 1..9 || errorFlags[idx]) return false
+            mask = mask or BoardGeometry.digitBit(v)
+        }
+        return mask == BoardGeometry.ALL_DIGITS_MASK
+    }
+    for (r in 0..8) if (isComplete(BoardGeometry.ROWS[r])) result.add(ShimmerUnit(ShimmerUnitKind.ROW, r))
+    for (c in 0..8) if (isComplete(BoardGeometry.COLS[c])) result.add(ShimmerUnit(ShimmerUnitKind.COL, c))
+    for (b in 0..8) if (isComplete(BoardGeometry.BOXES[b])) result.add(ShimmerUnit(ShimmerUnitKind.BOX, b))
+    return result
+}
+
 @Composable
 fun SudokuBoard(
     state: GameUiState,
@@ -90,7 +215,8 @@ fun SudokuBoard(
     val ext = LocalGridlineColors.current
     val isDark = isDarkColorScheme()
     val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
+    // Prefer pre-warmed cache from GridlineApp root so frame 1 of HOME -> GAME does 0 measurements.
+    val textCache = LocalBoardTextCache.current ?: rememberBoardTextCache()
 
     val currentOnCellClick by rememberUpdatedState(onCellClick)
 
@@ -156,13 +282,110 @@ fun SudokuBoard(
         }
     }
 
+    // --- Micro-interaction state (pure Canvas, zero extra layout nodes) ---
+    var popCellIndex by remember(state.seed) { mutableIntStateOf(-1) }
+    val popProgress = remember(state.seed) { Animatable(1f) }
+
+    var shakeCells by remember(state.seed) { mutableStateOf(emptySet<Int>()) }
+    val shakeProgress = remember(state.seed) { Animatable(1f) }
+
+    var shimmerUnits by remember(state.seed) { mutableStateOf(emptySet<ShimmerUnit>()) }
+    val shimmerProgress = remember(state.seed) { Animatable(1f) }
+
+    var waveOriginIndex by remember(state.seed) { mutableIntStateOf(40) }
+    val waveProgress = remember(state.seed) { Animatable(0f) }
+
+    var prevEntries by remember(state.seed) { mutableStateOf(state.userEntries) }
+    var prevErrors by remember(state.seed) { mutableStateOf(state.errorFlags) }
+    var prevCompletedUnits by remember(state.seed) {
+        mutableStateOf(conflictFreeCompletedUnits(effectiveValues, state.errorFlags))
+    }
+    var prevHasCompletion by remember(state.seed) { mutableStateOf(state.completion != null) }
+
+    LaunchedEffect(state.seed, state.userEntries, state.errorFlags, state.completion) {
+        var placedIdx = -1
+        for (i in 0 until BoardGeometry.CELL_COUNT) {
+            val nextV = state.userEntries[i]
+            if (nextV != 0 && nextV != prevEntries[i]) {
+                placedIdx = i
+                break
+            }
+        }
+
+        val newlyFlagged = mutableSetOf<Int>()
+        for (i in 0 until BoardGeometry.CELL_COUNT) {
+            if (state.errorFlags[i] && !prevErrors[i]) {
+                newlyFlagged.add(i)
+            }
+        }
+
+        val currentUnits = conflictFreeCompletedUnits(effectiveValues, state.errorFlags)
+        val newlyCompletedUnits = currentUnits - prevCompletedUnits
+
+        val justCompleted = state.completion != null && !prevHasCompletion
+
+        prevEntries = state.userEntries
+        prevErrors = state.errorFlags
+        prevCompletedUnits = currentUnits
+        prevHasCompletion = state.completion != null
+
+        if (placedIdx >= 0) {
+            popCellIndex = placedIdx
+            waveOriginIndex = placedIdx
+            launch {
+                popProgress.snapTo(0f)
+                popProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 155, easing = GridlineMotion.DecelEasing),
+                )
+            }
+        }
+
+        if (newlyFlagged.isNotEmpty()) {
+            shakeCells = newlyFlagged
+            launch {
+                shakeProgress.snapTo(0f)
+                shakeProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 210, easing = GridlineMotion.DecelEasing),
+                )
+                shakeCells = emptySet()
+            }
+        }
+
+        if (newlyCompletedUnits.isNotEmpty() && !justCompleted) {
+            shimmerUnits = newlyCompletedUnits
+            launch {
+                shimmerProgress.snapTo(0f)
+                shimmerProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 360, easing = GridlineMotion.DecelEasing),
+                )
+                shimmerUnits = emptySet()
+            }
+        }
+
+        if (justCompleted) {
+            launch {
+                waveProgress.snapTo(0f)
+                waveProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 420, easing = GridlineMotion.DecelEasing),
+                )
+            }
+        }
+    }
+
     // Hoist colors once.
     val boxGapColor = if (isDark) scheme.outline else scheme.onSurface
     val hairlineColor = scheme.outlineVariant
     val errorBg = scheme.errorContainer
+    val errorSelectedBg = lerp(scheme.errorContainer, scheme.error, if (isDark) 0.18f else 0.10f)
     val errorFg = scheme.onErrorContainer
     val hintBg = scheme.tertiaryContainer
+    val hintSelectedBg = lerp(scheme.tertiaryContainer, scheme.tertiary, if (isDark) 0.24f else 0.15f)
     val hintFg = scheme.onTertiaryContainer
+    val hintFocusStrokeColor = scheme.tertiary
     val selectedBg = if (isDark) scheme.primaryContainer else scheme.primary
     val selectedFg = if (isDark) scheme.onPrimaryContainer else scheme.onPrimary
     val identicalBg = if (isDark) scheme.secondaryContainer else scheme.primaryContainer
@@ -174,35 +397,8 @@ fun SudokuBoard(
     val candidateDefaultFg = scheme.onSurfaceVariant
     val candidateMatchPrimaryFg = scheme.primary
     val errorDotColor = scheme.error
-    val selectedInsetColor = scheme.primary
-
-    // Hoist & cache TextLayoutResults for digits 1..9 (given, normal, candidate regular, candidate bold match).
-    val givenBaseStyle = GridlineTypographyTokens.gridDigit
-    val normalBaseStyle = GridlineTypographyTokens.gridNormalDigit
-    val candidateBaseStyle = GridlineTypographyTokens.gridCandidate
-
-    val givenLayouts = remember(textMeasurer, givenBaseStyle, density) {
-        val style = givenBaseStyle.copy(lineHeightStyle = TightLineHeightStyle)
-        Array(9) { i -> textMeasurer.measure((i + 1).toString(), style = style, maxLines = 1, softWrap = false) }
-    }
-    val normalLayouts = remember(textMeasurer, normalBaseStyle, density) {
-        val style = normalBaseStyle.copy(lineHeightStyle = TightLineHeightStyle)
-        Array(9) { i -> textMeasurer.measure((i + 1).toString(), style = style, maxLines = 1, softWrap = false) }
-    }
-    val candidateRegularLayouts = remember(textMeasurer, candidateBaseStyle, density) {
-        val style = candidateBaseStyle.copy(
-            fontWeight = FontWeight.Medium,
-            lineHeightStyle = TightLineHeightStyle,
-        )
-        Array(9) { i -> textMeasurer.measure((i + 1).toString(), style = style, maxLines = 1, softWrap = false) }
-    }
-    val candidateMatchLayouts = remember(textMeasurer, candidateBaseStyle, density) {
-        val style = candidateBaseStyle.copy(
-            fontWeight = FontWeight.Bold,
-            lineHeightStyle = TightLineHeightStyle,
-        )
-        Array(9) { i -> textMeasurer.measure((i + 1).toString(), style = style, maxLines = 1, softWrap = false) }
-    }
+    val shimmerColor = if (isDark) scheme.primary.copy(alpha = 0.22f) else scheme.primary.copy(alpha = 0.16f)
+    val waveColor = if (isDark) ext.success.copy(alpha = 0.26f) else scheme.primary.copy(alpha = 0.20f)
 
     // Hoist stroke / dimension px values once per density change.
     val dims = remember(density) {
@@ -211,13 +407,12 @@ fun SudokuBoard(
                 val outerPx = 2.dp.toPx()
                 val boxGapPx = 2.dp.toPx()
                 val hairlinePx = 1.dp.toPx()
-                val errorDotRadius = 3.5.dp.toPx()
-                val errorDotInset = 3.dp.toPx()
-                val selectedInsetPad = 3.dp.toPx()
-                val selectedInsetStrokeWidth = 2.dp.toPx()
-                val selectedInsetCorner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                val selectedInsetStroke = Stroke(width = 2.dp.toPx())
-                val candidatePad = 2.dp.toPx()
+                val errorDotRadius = 3.dp.toPx()
+                val errorDotInset = 4.dp.toPx()
+                val focusStrokeWidth = 2.2.dp.toPx()
+                val focusStroke = Stroke(width = 2.2.dp.toPx())
+                val candidatePad = 2.5.dp.toPx()
+                val shakeAmplitude = 3.5.dp.toPx()
             }
         }
     }
@@ -249,7 +444,6 @@ fun SudokuBoard(
                 }
             },
     ) {
-        // Single-Canvas board: fills, grid lines, box borders, main digits, candidates, error dots, selected ring.
         Canvas(modifier = Modifier.fillMaxSize()) {
             val side = size.minDimension
             val metrics = BoardGridMetrics(
@@ -280,14 +474,18 @@ fun SudokuBoard(
             val cellSizeObj = Size(cellSize, cellSize)
             val candAreaSize = (cellSize - dims.candidatePad * 2f).coerceAtLeast(0f)
             val candSlot = candAreaSize / 3f
+            val popP = popProgress.value
+            val shakeP = shakeProgress.value
+            val shimmerP = shimmerProgress.value
+            val waveP = waveProgress.value
 
+            // Pass 1: cell fills
             for (idx in 0 until BoardGeometry.CELL_COUNT) {
                 val row = BoardGeometry.rowOf(idx)
                 val col = BoardGeometry.colOf(idx)
                 val cellLeft = offsets[col]
                 val cellTop = offsets[row]
 
-                val isGiven = state.givens[idx] != 0
                 val value = effectiveValues[idx]
                 val isSelected = selectedIdx == idx
                 val isError = state.errorFlags[idx]
@@ -302,10 +500,12 @@ fun SudokuBoard(
                         (settings.highlightBox && BoardGeometry.boxOf(idx) == selectedBox)
                     )
 
-                // Visual highlight precedence (spec §5.3):
-                // Error > Hint > Selected > Identical > Peer > Default
+                // Visual highlight precedence: Error > Hint > Selected > Identical > Peer > Default
+                // When Error or Hint overlaps Selected, blend to a richer focused tint (no detached box).
                 val bgColor = when {
+                    isError && isSelected -> errorSelectedBg
                     isError -> errorBg
+                    isHint && isSelected -> hintSelectedBg
                     isHint -> hintBg
                     isSelected -> selectedBg
                     isIdentical -> identicalBg
@@ -317,6 +517,109 @@ fun SudokuBoard(
                     topLeft = Offset(cellLeft, cellTop),
                     size = cellSizeObj,
                 )
+            }
+
+            // Pass 2: calm unit-completion shimmer sweep (purely visual, translucent band)
+            if (shimmerUnits.isNotEmpty() && shimmerP < 1f) {
+                val alphaFade = sin(shimmerP * PI).toFloat().coerceIn(0f, 1f)
+                val bandColor = shimmerColor.copy(alpha = shimmerColor.alpha * alphaFade)
+                val rowSpan = cellSize * 9f + dims.hairlinePx * 6f + dims.boxGapPx * 2f
+                shimmerUnits.forEach { unit ->
+                    when (unit.kind) {
+                        ShimmerUnitKind.ROW -> {
+                            val top = offsets[unit.index]
+                            clipRect(offsets[0], top, offsets[0] + rowSpan, top + cellSize) {
+                                val sweepX = offsets[0] - rowSpan * 0.3f + rowSpan * 1.6f * shimmerP
+                                val bandW = rowSpan * 0.42f
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(Color.Transparent, bandColor, Color.Transparent),
+                                        startX = sweepX - bandW * 0.5f,
+                                        endX = sweepX + bandW * 0.5f,
+                                    ),
+                                    topLeft = Offset(offsets[0], top),
+                                    size = Size(rowSpan, cellSize),
+                                )
+                            }
+                        }
+                        ShimmerUnitKind.COL -> {
+                            val left = offsets[unit.index]
+                            clipRect(left, offsets[0], left + cellSize, offsets[0] + rowSpan) {
+                                val sweepY = offsets[0] - rowSpan * 0.3f + rowSpan * 1.6f * shimmerP
+                                val bandH = rowSpan * 0.42f
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, bandColor, Color.Transparent),
+                                        startY = sweepY - bandH * 0.5f,
+                                        endY = sweepY + bandH * 0.5f,
+                                    ),
+                                    topLeft = Offset(left, offsets[0]),
+                                    size = Size(cellSize, rowSpan),
+                                )
+                            }
+                        }
+                        ShimmerUnitKind.BOX -> {
+                            val br = unit.index / 3
+                            val bc = unit.index % 3
+                            val left = offsets[bc * 3]
+                            val top = offsets[br * 3]
+                            drawRect(
+                                color = bandColor,
+                                topLeft = Offset(left, top),
+                                size = Size(boxSpan, boxSpan),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Pass 3: completion radial wave ring expanding gently across the grid
+            if (waveP > 0f && waveP < 1f) {
+                val originRow = BoardGeometry.rowOf(waveOriginIndex)
+                val originCol = BoardGeometry.colOf(waveOriginIndex)
+                val ox = offsets[originCol] + cellSize * 0.5f
+                val oy = offsets[originRow] + cellSize * 0.5f
+                val maxRadius = hypot(side.toDouble(), side.toDouble()).toFloat() * 0.92f
+                val currentRadius = maxRadius * waveP
+                val outerRadius = (currentRadius + side * 0.14f).coerceAtLeast(1f)
+                val innerStop = ((currentRadius - side * 0.14f) / outerRadius).coerceIn(0f, 0.98f)
+                val peakStop = (currentRadius / outerRadius).coerceIn(innerStop, 0.99f)
+                val alpha = (1f - waveP) * (1f - waveP * 0.25f)
+                clipRect(0f, 0f, side, side) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                innerStop to Color.Transparent,
+                                peakStop to waveColor.copy(alpha = waveColor.alpha * alpha),
+                                1f to Color.Transparent,
+                            ),
+                            center = Offset(ox, oy),
+                            radius = outerRadius,
+                        ),
+                        radius = outerRadius,
+                        center = Offset(ox, oy),
+                    )
+                }
+            }
+
+            // Pass 4: digits, candidates, and error corner dots
+            for (idx in 0 until BoardGeometry.CELL_COUNT) {
+                val row = BoardGeometry.rowOf(idx)
+                val col = BoardGeometry.colOf(idx)
+                val cellLeft = offsets[col]
+                val cellTop = offsets[row]
+                val cellCenterX = cellLeft + cellSize * 0.5f
+                val cellCenterY = cellTop + cellSize * 0.5f
+
+                val isGiven = state.givens[idx] != 0
+                val value = effectiveValues[idx]
+                val isSelected = selectedIdx == idx
+                val isError = state.errorFlags[idx]
+                val isHint = state.hintCellIndex == idx
+                val isIdentical = !isSelected &&
+                    settings.highlightIdentical &&
+                    selectedValue != 0 &&
+                    value == selectedValue
 
                 if (value != 0) {
                     val fgColor = when {
@@ -327,15 +630,38 @@ fun SudokuBoard(
                         isGiven -> givenFg
                         else -> normalFg
                     }
-                    val layout = if (isGiven) givenLayouts[value - 1] else normalLayouts[value - 1]
-                    drawText(
-                        textLayoutResult = layout,
-                        color = fgColor,
-                        topLeft = Offset(
-                            cellLeft + (cellSize - layout.size.width) * 0.5f,
-                            cellTop + (cellSize - layout.size.height) * 0.5f,
-                        ),
+                    val glyph = if (isGiven) textCache.given[value - 1] else textCache.normal[value - 1]
+                    val drawTopLeft = Offset(
+                        cellCenterX - glyph.centerXOffset,
+                        cellCenterY - glyph.centerYOffset,
                     )
+
+                    val isPopping = idx == popCellIndex && popP < 1f
+                    val isShaking = idx in shakeCells && shakeP < 1f
+                    if (isPopping || isShaking) {
+                        val scale = if (isPopping) 1f + 0.22f * (1f - popP) else 1f
+                        val dx = if (isShaking) {
+                            dims.shakeAmplitude * sin(shakeP * PI * 4.0).toFloat() * (1f - shakeP)
+                        } else {
+                            0f
+                        }
+                        withTransform({
+                            if (dx != 0f) translate(left = dx, top = 0f)
+                            if (scale != 1f) scale(scale, scale, pivot = Offset(cellCenterX, cellCenterY))
+                        }) {
+                            drawText(
+                                textLayoutResult = glyph.layout,
+                                color = fgColor,
+                                topLeft = drawTopLeft,
+                            )
+                        }
+                    } else {
+                        drawText(
+                            textLayoutResult = glyph.layout,
+                            color = fgColor,
+                            topLeft = drawTopLeft,
+                        )
+                    }
                 } else {
                     val mask = effectiveCandidates[idx]
                     if (mask != 0) {
@@ -354,15 +680,21 @@ fun SudokuBoard(
                         for (d in 1..9) {
                             if ((mask and BoardGeometry.digitBit(d)) != 0) {
                                 val isMatch = highlightIdenticalValue != 0 && d == highlightIdenticalValue
-                                val layout = if (isMatch) candidateMatchLayouts[d - 1] else candidateRegularLayouts[d - 1]
+                                val glyph = if (isMatch) {
+                                    textCache.candidateMatch[d - 1]
+                                } else {
+                                    textCache.candidateRegular[d - 1]
+                                }
                                 val cr = (d - 1) / 3
                                 val cc = (d - 1) % 3
+                                val slotCenterX = gridLeft + cc * candSlot + candSlot * 0.5f
+                                val slotCenterY = gridTop + cr * candSlot + candSlot * 0.5f
                                 drawText(
-                                    textLayoutResult = layout,
+                                    textLayoutResult = glyph.layout,
                                     color = if (isMatch) matchCandidateColor else baseCandidateColor,
                                     topLeft = Offset(
-                                        gridLeft + cc * candSlot + (candSlot - layout.size.width) * 0.5f,
-                                        gridTop + cr * candSlot + (candSlot - layout.size.height) * 0.5f,
+                                        slotCenterX - glyph.centerXOffset,
+                                        slotCenterY - glyph.centerYOffset,
                                     ),
                                 )
                             }
@@ -370,21 +702,7 @@ fun SudokuBoard(
                     }
                 }
 
-                // Floating inset border when Error or Hint overlaps with Selected.
-                if (isSelected && (isError || isHint)) {
-                    val halfStroke = dims.selectedInsetStrokeWidth * 0.5f
-                    val inset = dims.selectedInsetPad + halfStroke
-                    val inner = (cellSize - inset * 2f).coerceAtLeast(0f)
-                    drawRoundRect(
-                        color = selectedInsetColor,
-                        topLeft = Offset(cellLeft + inset, cellTop + inset),
-                        size = Size(inner, inner),
-                        cornerRadius = dims.selectedInsetCorner,
-                        style = dims.selectedInsetStroke,
-                    )
-                }
-
-                // Error corner indicator: 7.dp circular dot at top-right (3.dp inset).
+                // Error corner indicator: crisp dot at top-right.
                 if (isError) {
                     val r = dims.errorDotRadius
                     drawCircle(
@@ -394,6 +712,27 @@ fun SudokuBoard(
                             cellLeft + cellSize - dims.errorDotInset - r,
                             cellTop + dims.errorDotInset + r,
                         ),
+                    )
+                }
+            }
+
+            // Pass 5: cell-flush perimeter focus ring when Error or Hint overlaps Selected.
+            // Hugs exact cell edges (zero detached gap, zero obstruction of digits or candidates).
+            if (selectedIdx != null) {
+                val isError = state.errorFlags[selectedIdx]
+                val isHint = state.hintCellIndex == selectedIdx
+                if (isError || isHint) {
+                    val row = BoardGeometry.rowOf(selectedIdx)
+                    val col = BoardGeometry.colOf(selectedIdx)
+                    val cellLeft = offsets[col]
+                    val cellTop = offsets[row]
+                    val half = dims.focusStrokeWidth * 0.5f
+                    val inner = (cellSize - dims.focusStrokeWidth).coerceAtLeast(0f)
+                    drawRect(
+                        color = if (isError) errorDotColor else hintFocusStrokeColor,
+                        topLeft = Offset(cellLeft + half, cellTop + half),
+                        size = Size(inner, inner),
+                        style = dims.focusStroke,
                     )
                 }
             }

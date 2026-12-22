@@ -106,12 +106,20 @@ fun Modifier.tactilePress(
     }
     val scale by animateFloatAsState(
         targetValue = if (active) pressedScale else 1f,
-        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        animationSpec = if (active) {
+            tween(durationMillis = 50, easing = GridlineMotion.DecelEasing)
+        } else {
+            GridlineMotion.detentSpring()
+        },
         label = "tactileScale",
     )
     val translationYPx by animateFloatAsState(
         targetValue = if (active) targetTy else 0f,
-        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        animationSpec = if (active) {
+            tween(durationMillis = 50, easing = GridlineMotion.DecelEasing)
+        } else {
+            GridlineMotion.detentSpring()
+        },
         label = "tactileTy",
     )
     return this.graphicsLayer {
@@ -137,7 +145,7 @@ fun GridlineDialog(
     LaunchedEffect(Unit) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 200, easing = GridlineMotion.DecelEasing),
         )
     }
 
@@ -642,7 +650,7 @@ fun <T> PillSegmentedTabs(
     val selectedIndex = remember(options, selected) { options.indexOf(selected).coerceAtLeast(0) }
     val animatedIndex by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        animationSpec = GridlineMotion.detentSpring(),
         label = "pillThumbSlide",
     )
     val thumbBg = if (isDark) scheme.primaryContainer else ext.surfaceContainerLowest
