@@ -237,6 +237,7 @@ fun GameScreen(
                     mode = state.inputMode,
                     digitCounts = digitCounts,
                     onDigitClick = onDigitClick,
+                    showRemainingCounts = settings.showRemainingCounts,
                 )
 
                 Spacer(modifier = Modifier.height(GridlineSpacing.gutterSm))

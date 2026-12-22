@@ -339,6 +339,7 @@ fun SudokuKeypad(
     digitCounts: IntArray,
     onDigitClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    showRemainingCounts: Boolean = true,
 ) {
     val density = LocalDensity.current
     val dashStroke = remember(density) {
@@ -363,6 +364,7 @@ fun SudokuKeypad(
                     digit = digit,
                     mode = mode,
                     remainingCount = remaining,
+                    showRemainingCounts = showRemainingCounts,
                     dashStroke = dashStroke,
                     onClick = { onDigitClick(digit) },
                     modifier = Modifier.weight(1f),
@@ -381,6 +383,7 @@ fun SudokuKeypad(
                     digit = digit,
                     mode = mode,
                     remainingCount = remaining,
+                    showRemainingCounts = showRemainingCounts,
                     dashStroke = dashStroke,
                     onClick = { onDigitClick(digit) },
                     modifier = Modifier.weight(1f),
@@ -396,6 +399,7 @@ private fun KeypadKey(
     digit: Int,
     mode: InputMode,
     remainingCount: Int,
+    showRemainingCounts: Boolean,
     dashStroke: Stroke,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -499,8 +503,12 @@ private fun KeypadKey(
             .semantics {
                 contentDescription = if (isCandidate) {
                     if (isCompleted) "Candidate $digit, all placed" else "Candidate $digit"
+                } else if (isCompleted) {
+                    "Enter $digit, all placed"
+                } else if (showRemainingCounts) {
+                    "Enter $digit, $remainingCount left"
                 } else {
-                    if (isCompleted) "Enter $digit, all placed" else "Enter $digit, $remainingCount left"
+                    "Enter $digit"
                 }
             },
     ) {
@@ -535,7 +543,7 @@ private fun KeypadKey(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (isCandidate) {
+            if (isCandidate || !showRemainingCounts) {
                 Text(
                     text = digit.toString(),
                     style = digitStyle,

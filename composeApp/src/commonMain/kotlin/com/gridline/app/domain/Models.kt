@@ -42,6 +42,7 @@ data class Settings(
     val highlightIdentical: Boolean = true,
     val autoCheck: Boolean = false,
     val autoCandidates: Boolean = false,
+    val showRemainingCounts: Boolean = true,
     val soundOnCompletion: Boolean = true,
     val hapticFeedback: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,

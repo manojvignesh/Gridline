@@ -137,7 +137,7 @@ fun GridlineApp(
     soundPlayer: PlatformSoundPlayer,
     currentTimeEpochMs: () -> Long,
     ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    appVersion: String = "0.2.0",
+    appVersion: String = "0.2.1",
     onRegisterBackgroundHook: ((() -> Unit) -> Unit) = {},
     onRegisterBackHandler: ((() -> Boolean) -> Unit) = {},
     onDarkThemeChanged: (Boolean) -> Unit = {},

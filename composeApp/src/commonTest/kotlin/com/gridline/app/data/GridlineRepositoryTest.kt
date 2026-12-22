@@ -54,6 +54,7 @@ class GridlineRepositoryTest {
             highlightIdentical = true,
             autoCheck = true,
             autoCandidates = true,
+            showRemainingCounts = false,
             soundOnCompletion = false,
             hapticFeedback = true,
             themeMode = ThemeMode.DARK,
@@ -210,8 +211,26 @@ class GridlineRepositoryTest {
         assertEquals(false, decoded.highlightRow)
         assertEquals(true, decoded.autoCheck)
         assertEquals(false, decoded.autoCandidates)
+        assertEquals(true, decoded.showRemainingCounts)
         assertEquals(ThemeMode.DARK, decoded.themeMode)
         assertEquals(true, decoded.highlightColumn)
+    }
+
+    @Test
+    fun legacySettingsWithoutShowRemainingCounts_defaultsToTrueAndRoundTripsFalse() {
+        val storage = FakeStorage()
+        val repo = GridlineRepository(storage)
+        storage.putRaw(
+            GridlineRepository.SETTINGS_KEY,
+            """{"highlightRow":true,"autoCheck":false,"autoCandidates":true,"themeMode":"LIGHT"}""",
+        )
+
+        val decoded = repo.loadSettings()
+        assertEquals(true, decoded.showRemainingCounts)
+
+        val disabled = decoded.copy(showRemainingCounts = false)
+        repo.saveSettings(disabled)
+        assertEquals(false, repo.loadSettings().showRemainingCounts)
     }
 
     @Test

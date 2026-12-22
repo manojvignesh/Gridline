@@ -37,7 +37,7 @@ fun SettingsScreen(
     onUpdateSettings: (Settings) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    appVersion: String = "0.2.0",
+    appVersion: String = "0.2.1",
 ) {
     val scheme = MaterialTheme.colorScheme
 
@@ -118,6 +118,13 @@ fun SettingsScreen(
                 description = "Show legal candidates and update them as you place digits.",
                 checked = settings.autoCandidates,
                 onCheckedChange = { onUpdateSettings(settings.copy(autoCandidates = it)) },
+            )
+            SettingsDivider()
+            GridlineSwitchRow(
+                title = "Show Remaining Count",
+                description = "Show how many of each digit are left on the keypad.",
+                checked = settings.showRemainingCounts,
+                onCheckedChange = { onUpdateSettings(settings.copy(showRemainingCounts = it)) },
             )
         }
 
