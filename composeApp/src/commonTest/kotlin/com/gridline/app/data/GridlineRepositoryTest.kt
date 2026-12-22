@@ -53,7 +53,6 @@ class GridlineRepositoryTest {
             highlightBox = false,
             highlightIdentical = true,
             autoCheck = true,
-            autoRemoveCandidates = false,
             soundOnCompletion = false,
             hapticFeedback = true,
             themeMode = ThemeMode.DARK,
@@ -74,6 +73,8 @@ class GridlineRepositoryTest {
             inputMode = InputMode.CANDIDATE,
             hintCellIndex = 5,
             updatedAtEpochMs = 1_766_400_000_000L,
+            autoCandidates = true,
+            autoCandidateExcluded = List(81) { if (it == 4) 0b100 else 0 },
         )
         repo.saveActiveGame(activeGame)
         assertEquals(activeGame, repo.loadActiveGame())
@@ -176,5 +177,57 @@ class GridlineRepositoryTest {
         )
         repo.saveActiveGame(badSeed)
         assertNull(repo.loadActiveGame())
+
+        val badExcludedSize = ActiveGame(
+            seed = "E-4M9K2P",
+            difficulty = Difficulty.EASY,
+            userEntries = List(81) { 0 },
+            candidates = List(81) { 0 },
+            errorFlags = List(81) { false },
+            elapsedSeconds = 10,
+            hintsUsed = 0,
+            mistakesCount = 0,
+            selectedIndex = 0,
+            inputMode = InputMode.NORMAL,
+            hintCellIndex = null,
+            updatedAtEpochMs = 100L,
+            autoCandidates = true,
+            autoCandidateExcluded = listOf(1, 2, 3),
+        )
+        repo.saveActiveGame(badExcludedSize)
+        assertNull(repo.loadActiveGame())
+    }
+
+    @Test
+    fun legacySettingsWithAutoRemoveCandidates_decodesCleanly() {
+        val storage = FakeStorage()
+        val repo = GridlineRepository(storage)
+        storage.putRaw(
+            GridlineRepository.SETTINGS_KEY,
+            """{"highlightRow":false,"autoCheck":true,"autoRemoveCandidates":true,"themeMode":"DARK"}""",
+        )
+
+        val decoded = repo.loadSettings()
+        assertEquals(false, decoded.highlightRow)
+        assertEquals(true, decoded.autoCheck)
+        assertEquals(ThemeMode.DARK, decoded.themeMode)
+        assertEquals(true, decoded.highlightColumn)
+    }
+
+    @Test
+    fun legacyActiveGameWithoutAutoCandidates_decodesWithDefaultOff() {
+        val storage = FakeStorage()
+        val repo = GridlineRepository(storage)
+        val zeros = List(81) { 0 }.joinToString(",")
+        val falses = List(81) { false }.joinToString(",")
+        storage.putRaw(
+            GridlineRepository.ACTIVE_GAME_KEY,
+            """{"seed":"E-4M9K2P","difficulty":"EASY","userEntries":[$zeros],"candidates":[$zeros],"errorFlags":[$falses],"elapsedSeconds":42,"hintsUsed":0,"mistakesCount":0,"selectedIndex":null,"inputMode":"NORMAL","hintCellIndex":null,"updatedAtEpochMs":1000}""",
+        )
+
+        val decoded = repo.loadActiveGame()
+        assertEquals(false, decoded?.autoCandidates)
+        assertEquals(emptyList(), decoded?.autoCandidateExcluded)
+        assertEquals(42, decoded?.elapsedSeconds)
     }
 }

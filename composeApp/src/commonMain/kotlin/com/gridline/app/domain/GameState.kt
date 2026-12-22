@@ -22,9 +22,10 @@ data class UndoDelta(
     val nextValue: Int,
     val prevCandidates: Int,
     val nextCandidates: Int,
+    val prevAutoExcluded: Int,
+    val nextAutoExcluded: Int,
     val prevError: Boolean,
     val nextError: Boolean,
-    val removedPeerCandidates: List<Pair<Int, Int>>,
 )
 
 data class CompletionSummary(
@@ -40,6 +41,8 @@ data class GameUiState(
     val userEntries: List<Int>,
     val candidates: List<Int>,
     val errorFlags: List<Boolean>,
+    val autoCandidates: Boolean = false,
+    val autoCandidateExcluded: List<Int> = List(BoardGeometry.CELL_COUNT) { 0 },
     val selectedIndex: Int? = null,
     val hintCellIndex: Int? = null,
     val inputMode: InputMode = InputMode.NORMAL,
@@ -102,6 +105,19 @@ data class GameUiState(
     fun effectiveValueAt(index: Int): Int =
         if (givens[index] != 0) givens[index] else userEntries[index]
 
+    fun displayedCandidates(index: Int): Int {
+        if (givens[index] != 0 || userEntries[index] != 0) return 0
+        if (!autoCandidates) return candidates[index]
+        var blocked = 0
+        val peers = BoardGeometry.PEERS[index]
+        for (i in peers.indices) {
+            val v = effectiveValueAt(peers[i])
+            if (v in 1..9) blocked = blocked or BoardGeometry.digitBit(v)
+        }
+        val legal = BoardGeometry.ALL_DIGITS_MASK and blocked.inv()
+        return legal and autoCandidateExcluded[index].inv()
+    }
+
     fun toActiveGame(nowMs: Long): ActiveGame = ActiveGame(
         seed = seed,
         difficulty = difficulty,
@@ -115,5 +131,7 @@ data class GameUiState(
         inputMode = inputMode,
         hintCellIndex = hintCellIndex,
         updatedAtEpochMs = nowMs,
+        autoCandidates = autoCandidates,
+        autoCandidateExcluded = autoCandidateExcluded,
     )
 }

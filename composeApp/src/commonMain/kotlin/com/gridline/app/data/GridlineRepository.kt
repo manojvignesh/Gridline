@@ -74,6 +74,7 @@ class GridlineRepository(private val storage: KeyValueStorage) {
             active.userEntries.size == BoardGeometry.CELL_COUNT &&
             active.candidates.size == BoardGeometry.CELL_COUNT &&
             active.errorFlags.size == BoardGeometry.CELL_COUNT &&
+            (active.autoCandidateExcluded.isEmpty() || active.autoCandidateExcluded.size == BoardGeometry.CELL_COUNT) &&
             active.elapsedSeconds >= 0 &&
             active.hintsUsed >= 0 &&
             active.mistakesCount >= 0 &&

@@ -79,6 +79,7 @@ fun GameScreen(
     onCellClick: (Int) -> Unit,
     onDigitClick: (Int) -> Unit,
     onModeChange: (InputMode) -> Unit,
+    onAutoCandidatesChange: (Boolean) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onErase: () -> Unit,
@@ -277,11 +278,20 @@ fun GameScreen(
                 onCheck = onOpenCheck,
             )
 
-            // Normal / Candidate pill toggle
-            InputModeToggle(
-                mode = state.inputMode,
-                onModeChange = onModeChange,
-            )
+            // Normal / Candidate pill toggle + Auto candidates checkbox
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                InputModeToggle(
+                    mode = state.inputMode,
+                    onModeChange = onModeChange,
+                )
+                AutoCandidatesCheckbox(
+                    checked = state.autoCandidates,
+                    onCheckedChange = onAutoCandidatesChange,
+                )
+            }
 
             // 5 + 4 ergonomic Number Pad
             SudokuKeypad(

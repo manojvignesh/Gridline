@@ -3,6 +3,7 @@ package com.gridline.app.domain
 import com.gridline.app.engine.BoardGeometry
 import com.gridline.app.engine.Difficulty
 import com.gridline.app.engine.GeneratedPuzzle
+import com.gridline.app.engine.LogicalSolver
 import com.gridline.app.engine.PuzzleGenerator
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,7 +48,7 @@ class GameReducerTest {
     fun normalMode_togglesSameDigitReplacesDifferentClearsCandidatesAndIgnoresGivens() {
         val emptyIdx = firstEmptyIndex()
         val givenIdx = firstGivenIndex()
-        val settings = Settings(autoCheck = false, autoRemoveCandidates = false)
+        val settings = Settings(autoCheck = false)
 
         // Given cell is immutable.
         var state = GameReducer.selectCell(GameReducer.startNew(samplePuzzle), givenIdx)
@@ -82,7 +83,7 @@ class GameReducerTest {
     fun candidateMode_togglesBitsOnEmptyEditableAndIgnoresGivenOrNormalCells() {
         val emptyIdx = firstEmptyIndex()
         val givenIdx = firstGivenIndex()
-        val settings = Settings(autoCheck = false, autoRemoveCandidates = false)
+        val settings = Settings(autoCheck = false)
 
         var state = GameReducer.startNew(samplePuzzle)
         state = GameReducer.setInputMode(state, InputMode.CANDIDATE)
@@ -116,7 +117,7 @@ class GameReducerTest {
     fun erase_clearsNormalOrCandidatesAndIgnoresGivens() {
         val emptyIdx = firstEmptyIndex()
         val givenIdx = firstGivenIndex()
-        val settings = Settings(autoCheck = true, autoRemoveCandidates = false)
+        val settings = Settings(autoCheck = true)
 
         var state = GameReducer.startNew(samplePuzzle)
         state = GameReducer.selectCell(state, emptyIdx)
@@ -142,7 +143,7 @@ class GameReducerTest {
     }
 
     @Test
-    fun smartAutoRemove_respectsAutoCheckWithoutLeakingCorrectness() {
+    fun manualMode_neverRemovesPeerCandidatesOnNormalEntry() {
         val emptyIdx = firstEmptyIndex()
         val correct = samplePuzzle.solution[emptyIdx]
         val wrong = wrongDigitFor(emptyIdx)
@@ -156,27 +157,28 @@ class GameReducerTest {
             return GameReducer.startNew(samplePuzzle).copy(
                 candidates = cands,
                 selectedIndex = emptyIdx,
+                autoCandidates = false,
             )
         }
 
-        // Auto-check ON + correct entry -> removes peer candidates.
-        val autoCheckOn = Settings(autoCheck = true, autoRemoveCandidates = true)
+        // Auto-check ON + correct entry -> manual peer candidates remain intact.
         val onCorrect = GameReducer.enterDigit(
             seededWithCandidates(correct),
             correct,
-            autoCheckOn,
+            Settings(autoCheck = true),
             emptyList(),
             100L,
         ) { "id-1" }
-        peers.forEach { assertEquals(0, onCorrect.candidates[it]) }
+        peers.forEach { assertEquals(BoardGeometry.digitBit(correct), onCorrect.candidates[it]) }
+        peers.forEach { assertEquals(BoardGeometry.digitBit(correct), onCorrect.displayedCandidates(it)) }
         assertFalse(onCorrect.errorFlags[emptyIdx])
         assertEquals(0, onCorrect.mistakesCount)
 
-        // Auto-check ON + wrong entry -> flags error, increments mistakes, does NOT remove peer candidates.
+        // Auto-check ON + wrong entry -> flags error, manual peer candidates remain intact.
         val onWrong = GameReducer.enterDigit(
             seededWithCandidates(wrong),
             wrong,
-            autoCheckOn,
+            Settings(autoCheck = true),
             emptyList(),
             100L,
         ) { "id-2" }
@@ -184,29 +186,183 @@ class GameReducerTest {
         assertTrue(onWrong.errorFlags[emptyIdx])
         assertEquals(1, onWrong.mistakesCount)
 
-        // Auto-check OFF + wrong entry -> does NOT flag error, STILL removes peer candidates.
-        val autoCheckOff = Settings(autoCheck = false, autoRemoveCandidates = true)
-        val offWrong = GameReducer.enterDigit(
-            seededWithCandidates(wrong),
-            wrong,
-            autoCheckOff,
+        // Auto-check OFF + correct entry -> manual peer candidates remain intact.
+        val offCorrect = GameReducer.enterDigit(
+            seededWithCandidates(correct),
+            correct,
+            Settings(autoCheck = false),
             emptyList(),
             100L,
         ) { "id-3" }
-        peers.forEach { assertEquals(0, offWrong.candidates[it]) }
-        assertFalse(offWrong.errorFlags[emptyIdx])
-        assertEquals(0, offWrong.mistakesCount)
+        peers.forEach { assertEquals(BoardGeometry.digitBit(correct), offCorrect.candidates[it]) }
 
-        // Auto-remove OFF -> never removes peer candidates even when correct.
-        val removeOff = Settings(autoCheck = true, autoRemoveCandidates = false)
-        val noRemove = GameReducer.enterDigit(
-            seededWithCandidates(correct),
-            correct,
-            removeOff,
+        // Auto-check OFF + wrong entry -> manual peer candidates remain intact.
+        val offWrong = GameReducer.enterDigit(
+            seededWithCandidates(wrong),
+            wrong,
+            Settings(autoCheck = false),
             emptyList(),
             100L,
         ) { "id-4" }
-        peers.forEach { assertEquals(BoardGeometry.digitBit(correct), noRemove.candidates[it]) }
+        peers.forEach { assertEquals(BoardGeometry.digitBit(wrong), offWrong.candidates[it]) }
+        assertFalse(offWrong.errorFlags[emptyIdx])
+        assertEquals(0, offWrong.mistakesCount)
+    }
+
+    @Test
+    fun autoCandidates_computesLegalCandidatesAndUpdatesLiveWithoutLeakingCorrectness() {
+        val start = GameReducer.startNew(samplePuzzle)
+        val autoOn = GameReducer.setAutoCandidates(start, true)
+        assertTrue(autoOn.autoCandidates)
+
+        val initialLegal = LogicalSolver.computeLegalCandidates(samplePuzzle.givens)
+        for (i in 0 until BoardGeometry.CELL_COUNT) {
+            assertEquals(initialLegal[i], autoOn.displayedCandidates(i), "Mismatch at cell $i")
+        }
+
+        // Find an empty cell and a wrong digit that is currently a legal candidate in that cell.
+        val target = emptyIndices().first { idx ->
+            val wrongCandidates = (1..9).filter { d ->
+                d != samplePuzzle.solution[idx] && (initialLegal[idx] and BoardGeometry.digitBit(d)) != 0
+            }
+            wrongCandidates.isNotEmpty()
+        }
+        val wrong = (1..9).first { d ->
+            d != samplePuzzle.solution[target] && (initialLegal[target] and BoardGeometry.digitBit(d)) != 0
+        }
+        val wrongBit = BoardGeometry.digitBit(wrong)
+        val affectedPeers = BoardGeometry.PEERS[target].filter { peer ->
+            samplePuzzle.givens[peer] == 0 && (initialLegal[peer] and wrongBit) != 0
+        }
+        assertTrue(affectedPeers.isNotEmpty())
+
+        // Placing a wrong Normal digit with Auto-check OFF still removes it from peers (never leaks correctness).
+        val afterWrong = GameReducer.enterDigit(
+            GameReducer.selectCell(autoOn, target),
+            wrong,
+            Settings(autoCheck = false),
+            emptyList(),
+            100L,
+        ) { "id-1" }
+        assertFalse(afterWrong.errorFlags[target])
+        assertEquals(0, afterWrong.displayedCandidates(target))
+        affectedPeers.forEach { peer ->
+            assertEquals(0, afterWrong.displayedCandidates(peer) and wrongBit)
+        }
+
+        // Erasing restores the peer auto-candidates automatically.
+        val afterErase = GameReducer.erase(afterWrong)
+        affectedPeers.forEach { peer ->
+            assertEquals(initialLegal[peer], afterErase.displayedCandidates(peer))
+        }
+        assertEquals(initialLegal[target], afterErase.displayedCandidates(target))
+
+        // Undoing the erase removes them again; undoing the entry restores them again.
+        val afterUndoErase = GameReducer.undo(afterErase)
+        affectedPeers.forEach { peer ->
+            assertEquals(0, afterUndoErase.displayedCandidates(peer) and wrongBit)
+        }
+        val afterUndoEntry = GameReducer.undo(afterUndoErase)
+        affectedPeers.forEach { peer ->
+            assertEquals(initialLegal[peer], afterUndoEntry.displayedCandidates(peer))
+        }
+    }
+
+    @Test
+    fun togglingAutoCandidatesOnAndOff_preservesManualCandidates() {
+        val empties = emptyIndices()
+        val cellA = empties[0]
+        val cellB = empties[1]
+        val settings = Settings(autoCheck = false)
+
+        var state = GameReducer.startNew(samplePuzzle)
+        state = GameReducer.setInputMode(state, InputMode.CANDIDATE)
+        state = GameReducer.selectCell(state, cellA)
+        state = GameReducer.enterDigit(state, 1, settings, emptyList(), 100L) { "id-1" }
+        state = GameReducer.enterDigit(state, 5, settings, emptyList(), 101L) { "id-2" }
+        state = GameReducer.selectCell(state, cellB)
+        state = GameReducer.enterDigit(state, 9, settings, emptyList(), 102L) { "id-3" }
+
+        val originalManual = state.candidates
+        val expectedAutoA = LogicalSolver.computeLegalCandidates(samplePuzzle.givens)[cellA]
+
+        // Toggle auto candidates ON -> displays auto candidates without modifying manual notes.
+        val autoOn = GameReducer.setAutoCandidates(state, true)
+        assertEquals(originalManual, autoOn.candidates)
+        assertEquals(expectedAutoA, autoOn.displayedCandidates(cellA))
+
+        // Enter a Normal digit in another cell while auto candidates is ON.
+        val cellC = empties.first { it != cellA && it != cellB }
+        val afterMove = GameReducer.enterDigit(
+            autoOn.copy(selectedIndex = cellC, inputMode = InputMode.NORMAL),
+            samplePuzzle.solution[cellC],
+            settings,
+            emptyList(),
+            103L,
+        ) { "id-4" }
+        assertEquals(originalManual, afterMove.candidates)
+
+        // Toggle back OFF -> exact original manual notes restored.
+        val autoOff = GameReducer.setAutoCandidates(afterMove, false)
+        assertEquals(originalManual, autoOff.candidates)
+        assertEquals(originalManual[cellA], autoOff.displayedCandidates(cellA))
+        assertEquals(originalManual[cellB], autoOff.displayedCandidates(cellB))
+    }
+
+    @Test
+    fun autoCandidates_candidateModeExcludesAndRestoresWithUndoRedoAndErase() {
+        val initialLegal = LogicalSolver.computeLegalCandidates(samplePuzzle.givens)
+        val target = emptyIndices().first { initialLegal[it].countOneBits() >= 2 }
+        val legalDigits = (1..9).filter { (initialLegal[target] and BoardGeometry.digitBit(it)) != 0 }
+        val digitA = legalDigits[0]
+        val digitB = legalDigits[1]
+        val bitA = BoardGeometry.digitBit(digitA)
+        val bitB = BoardGeometry.digitBit(digitB)
+        val manualMask = BoardGeometry.digitBit(if (digitA == 1) 2 else 1)
+
+        val settings = Settings(autoCheck = false)
+        var state = GameReducer.startNew(samplePuzzle).copy(
+            candidates = MutableList(81) { if (it == target) manualMask else 0 },
+            autoCandidates = true,
+            inputMode = InputMode.CANDIDATE,
+            selectedIndex = target,
+        )
+
+        // Erase on empty cell with no exclusions is a no-op and does not wipe manual notes.
+        val eraseNoOp = GameReducer.erase(state)
+        assertEquals(state, eraseNoOp)
+        assertEquals(manualMask, eraseNoOp.candidates[target])
+
+        // Exclude digitA via Candidate mode tap.
+        state = GameReducer.enterDigit(state, digitA, settings, emptyList(), 100L) { "id-1" }
+        assertEquals(bitA, state.autoCandidateExcluded[target])
+        assertEquals(initialLegal[target] and bitA.inv(), state.displayedCandidates(target))
+        assertEquals(manualMask, state.candidates[target])
+
+        // Undo restores digitA; Redo excludes it again.
+        val undone = GameReducer.undo(state)
+        assertEquals(0, undone.autoCandidateExcluded[target])
+        assertEquals(initialLegal[target], undone.displayedCandidates(target))
+        val redone = GameReducer.redo(undone)
+        assertEquals(bitA, redone.autoCandidateExcluded[target])
+        assertEquals(initialLegal[target] and bitA.inv(), redone.displayedCandidates(target))
+
+        // Tapping digitA again restores it.
+        val restoredByToggle = GameReducer.enterDigit(redone, digitA, settings, emptyList(), 101L) { "id-2" }
+        assertEquals(0, restoredByToggle.autoCandidateExcluded[target])
+        assertEquals(initialLegal[target], restoredByToggle.displayedCandidates(target))
+
+        // Exclude digitA and digitB, then Erase resets autoCandidateExcluded without wiping manual notes.
+        var excludedBoth = GameReducer.enterDigit(redone, digitB, settings, emptyList(), 102L) { "id-3" }
+        assertEquals(bitA or bitB, excludedBoth.autoCandidateExcluded[target])
+        excludedBoth = GameReducer.erase(excludedBoth)
+        assertEquals(0, excludedBoth.autoCandidateExcluded[target])
+        assertEquals(initialLegal[target], excludedBoth.displayedCandidates(target))
+        assertEquals(manualMask, excludedBoth.candidates[target])
+
+        // Undo of erase restores both exclusions.
+        val undoErase = GameReducer.undo(excludedBoth)
+        assertEquals(bitA or bitB, undoErase.autoCandidateExcluded[target])
     }
 
     @Test
@@ -248,62 +404,50 @@ class GameReducerTest {
     }
 
     @Test
-    fun undoRedo_restoresPeerCandidatesAcrossRowColBoxOverlapAndPreviousErrorFlag() {
+    fun undoRedo_restoresValueCandidateAutoExcludedAndErrorFlag() {
         val target = firstEmptyIndex()
-        val r = BoardGeometry.rowOf(target)
-        val c = BoardGeometry.colOf(target)
-        val b = BoardGeometry.boxOf(target)
         val correct = samplePuzzle.solution[target]
         val wrong = wrongDigitFor(target)
         val bit = BoardGeometry.digitBit(correct)
         val extraBit = BoardGeometry.digitBit(if (correct == 1) 2 else 1)
 
-        // Gather distinct empty peers across row, column, and box (including overlaps).
-        val rowPeer = BoardGeometry.ROWS[r].first { it != target && samplePuzzle.givens[it] == 0 }
-        val colPeer = BoardGeometry.COLS[c].first { it != target && samplePuzzle.givens[it] == 0 }
-        val boxPeer = BoardGeometry.BOXES[b].first {
-            it != target && samplePuzzle.givens[it] == 0 &&
-                BoardGeometry.rowOf(it) != r && BoardGeometry.colOf(it) != c
-        }
-        val affectedPeers = listOf(rowPeer, colPeer, boxPeer).distinct()
-
-        val initialCandidates = MutableList(81) { 0 }
-        affectedPeers.forEach { initialCandidates[it] = bit or extraBit }
-        val initialEntries = MutableList(81) { 0 }
-        initialEntries[target] = wrong
+        val peer = BoardGeometry.PEERS[target].first { samplePuzzle.givens[it] == 0 }
+        val initialCandidates = MutableList(81) { if (it == peer) bit or extraBit else 0 }
+        val initialExcluded = MutableList(81) { if (it == target) extraBit else 0 }
+        val initialEntries = MutableList(81) { if (it == target) wrong else 0 }
         val initialErrors = MutableList(81) { it == target }
 
         val before = GameReducer.startNew(samplePuzzle).copy(
             userEntries = initialEntries,
             candidates = initialCandidates,
+            autoCandidateExcluded = initialExcluded,
             errorFlags = initialErrors,
             selectedIndex = target,
             mistakesCount = 1,
         )
 
-        val settings = Settings(autoCheck = true, autoRemoveCandidates = true)
+        val settings = Settings(autoCheck = true)
         val afterMove = GameReducer.enterDigit(before, correct, settings, emptyList(), 200L) { "id-1" }
 
         assertEquals(correct, afterMove.userEntries[target])
         assertFalse(afterMove.errorFlags[target])
-        affectedPeers.forEach { assertEquals(extraBit, afterMove.candidates[it]) }
+        assertEquals(0, afterMove.autoCandidateExcluded[target])
+        // Peer manual candidates are untouched.
+        assertEquals(bit or extraBit, afterMove.candidates[peer])
 
-        // Ensure no duplicate peer indices in removedPeerCandidates.
-        val removedIndices = afterMove.undoStack.last().removedPeerCandidates.map { it.first }
-        assertEquals(removedIndices.size, removedIndices.toSet().size)
-
-        // Undo restores exact peer candidate bits, previous wrong value, and previous error flag.
+        // Undo restores previous wrong value, error flag, and autoExcluded bit.
         val undone = GameReducer.undo(afterMove)
         assertEquals(wrong, undone.userEntries[target])
         assertTrue(undone.errorFlags[target])
-        affectedPeers.forEach { assertEquals(bit or extraBit, undone.candidates[it]) }
+        assertEquals(extraBit, undone.autoCandidateExcluded[target])
+        assertEquals(bit or extraBit, undone.candidates[peer])
         assertEquals(1, undone.redoStack.size)
 
         // Redo re-applies identically.
         val redone = GameReducer.redo(undone)
         assertEquals(correct, redone.userEntries[target])
         assertFalse(redone.errorFlags[target])
-        affectedPeers.forEach { assertEquals(extraBit, redone.candidates[it]) }
+        assertEquals(0, redone.autoCandidateExcluded[target])
         assertTrue(redone.redoStack.isEmpty())
 
         // New mutation clears redoStack.
@@ -368,7 +512,7 @@ class GameReducerTest {
     fun hint_warnsOnErrors_doesNotAutoSelect_andClearsOnlyOnValidTriggers() {
         val emptyIdx = firstEmptyIndex()
         val otherEmpty = emptyIndices()[1]
-        val off = Settings(autoCheck = false, autoRemoveCandidates = false)
+        val off = Settings(autoCheck = false)
 
         // When an error exists: warning banner, no hint cell, hintsUsed unchanged.
         var errState = GameReducer.selectCell(GameReducer.startNew(samplePuzzle), emptyIdx)
@@ -452,7 +596,7 @@ class GameReducerTest {
     @Test
     fun fullBoardWithErrors_showsBannerAndClearsOnEditOrErase() {
         val last = firstEmptyIndex()
-        val off = Settings(autoCheck = false, autoRemoveCandidates = false)
+        val off = Settings(autoCheck = false)
 
         val almostFull = fillAllExcept(samplePuzzle, leaveEmpty = setOf(last))
         val fullWithError = GameReducer.enterDigit(
@@ -483,7 +627,7 @@ class GameReducerTest {
     @Test
     fun completion_stopsTimerAndComputesReplayAndPersonalBest() {
         val last = firstEmptyIndex()
-        val off = Settings(autoCheck = false, autoRemoveCandidates = false)
+        val off = Settings(autoCheck = false)
         val almostFull = fillAllExcept(samplePuzzle, leaveEmpty = setOf(last)).copy(
             selectedIndex = last,
             elapsedSeconds = 240,
@@ -618,5 +762,29 @@ class GameReducerTest {
         assertTrue(restored.showOpaquePauseOverlay)
         assertFalse(restored.isTimerRunning)
         assertEquals(active.userEntries, restored.userEntries)
+    }
+
+    @Test
+    fun autoCandidates_persistedThroughToActiveGameAndRestore() {
+        val emptyIdx = firstEmptyIndex()
+        val excludedBit = BoardGeometry.digitBit(3)
+        val state = GameReducer.startNew(samplePuzzle).copy(
+            autoCandidates = true,
+            autoCandidateExcluded = List(81) { if (it == emptyIdx) excludedBit else 0 },
+        )
+
+        val active = state.toActiveGame(nowMs = 1234L)
+        assertTrue(active.autoCandidates)
+        assertEquals(excludedBit, active.autoCandidateExcluded[emptyIdx])
+
+        val restored = GameReducer.restore(samplePuzzle, active)
+        assertTrue(restored.autoCandidates)
+        assertEquals(excludedBit, restored.autoCandidateExcluded[emptyIdx])
+
+        // Legacy snapshot with empty autoCandidateExcluded restores cleanly to zeros.
+        val legacyActive = active.copy(autoCandidates = false, autoCandidateExcluded = emptyList())
+        val restoredLegacy = GameReducer.restore(samplePuzzle, legacyActive)
+        assertFalse(restoredLegacy.autoCandidates)
+        assertEquals(List(81) { 0 }, restoredLegacy.autoCandidateExcluded)
     }
 }

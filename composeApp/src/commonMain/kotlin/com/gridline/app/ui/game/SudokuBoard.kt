@@ -118,7 +118,7 @@ fun SudokuBoard(
                                         col = col,
                                         value = value,
                                         isGiven = isGiven,
-                                        candidateMask = if (value == 0) state.candidates[idx] else 0,
+                                        candidateMask = state.displayedCandidates(idx),
                                         selectedValue = if (settings.highlightIdentical) selectedValue else 0,
                                         isError = isError,
                                         isHint = isHint,

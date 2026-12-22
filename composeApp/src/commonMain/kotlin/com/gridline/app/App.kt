@@ -462,6 +462,9 @@ fun GridlineApp(
                                 onModeChange = { mode ->
                                     gameState = GameReducer.setInputMode(current, mode)
                                 },
+                                onAutoCandidatesChange = { enabled ->
+                                    gameState = GameReducer.setAutoCandidates(current, enabled)
+                                },
                                 onUndo = {
                                     gameState = GameReducer.undo(current)
                                 },

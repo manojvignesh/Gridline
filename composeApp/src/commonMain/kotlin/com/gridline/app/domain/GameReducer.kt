@@ -37,6 +37,13 @@ object GameReducer {
         val errorFlags = List(BoardGeometry.CELL_COUNT) { idx ->
             if (givens[idx] != 0 || userEntries[idx] == 0) false else active.errorFlags[idx]
         }
+        val autoCandidateExcluded = if (active.autoCandidateExcluded.size == BoardGeometry.CELL_COUNT) {
+            List(BoardGeometry.CELL_COUNT) { idx ->
+                if (givens[idx] != 0 || userEntries[idx] != 0) 0 else active.autoCandidateExcluded[idx]
+            }
+        } else {
+            List(BoardGeometry.CELL_COUNT) { 0 }
+        }
         val banner = if (isFullBoardWithErrors(givens, userEntries, solution)) {
             GameBanner.FullBoardWithErrors
         } else {
@@ -50,6 +57,8 @@ object GameReducer {
             userEntries = userEntries,
             candidates = candidates,
             errorFlags = errorFlags,
+            autoCandidates = active.autoCandidates,
+            autoCandidateExcluded = autoCandidateExcluded,
             selectedIndex = active.selectedIndex?.takeIf { it in 0 until BoardGeometry.CELL_COUNT },
             hintCellIndex = active.hintCellIndex?.takeIf { it in 0 until BoardGeometry.CELL_COUNT },
             inputMode = active.inputMode,
@@ -68,6 +77,11 @@ object GameReducer {
 
     fun setInputMode(state: GameUiState, mode: InputMode): GameUiState =
         state.copy(inputMode = mode)
+
+    fun setAutoCandidates(state: GameUiState, enabled: Boolean): GameUiState {
+        if (state.completion != null || state.autoCandidates == enabled) return state
+        return state.copy(autoCandidates = enabled)
+    }
 
     fun enterDigit(
         state: GameUiState,
@@ -94,11 +108,59 @@ object GameReducer {
 
         val prevVal = state.userEntries[idx]
         val prevCand = state.candidates[idx]
+        val prevAutoExcluded = state.autoCandidateExcluded[idx]
         val prevErr = state.errorFlags[idx]
-        if (prevVal == 0 && prevCand == 0 && !prevErr) return state
+
+        if (prevVal == 0) {
+            if (state.autoCandidates) {
+                if (prevAutoExcluded == 0) return state
+                val nextAutoExcluded = state.autoCandidateExcluded.toMutableList().apply { this[idx] = 0 }
+                val delta = UndoDelta(
+                    cellIndex = idx,
+                    prevValue = 0,
+                    nextValue = 0,
+                    prevCandidates = prevCand,
+                    nextCandidates = prevCand,
+                    prevAutoExcluded = prevAutoExcluded,
+                    nextAutoExcluded = 0,
+                    prevError = prevErr,
+                    nextError = prevErr,
+                )
+                return state.copy(
+                    autoCandidateExcluded = nextAutoExcluded,
+                    hintCellIndex = null,
+                    banner = null,
+                    undoStack = state.undoStack + delta,
+                    redoStack = emptyList(),
+                )
+            }
+            if (prevCand == 0 && !prevErr) return state
+            val nextCandidates = state.candidates.toMutableList().apply { this[idx] = 0 }
+            val nextErrors = state.errorFlags.toMutableList().apply { this[idx] = false }
+            val delta = UndoDelta(
+                cellIndex = idx,
+                prevValue = 0,
+                nextValue = 0,
+                prevCandidates = prevCand,
+                nextCandidates = 0,
+                prevAutoExcluded = prevAutoExcluded,
+                nextAutoExcluded = prevAutoExcluded,
+                prevError = prevErr,
+                nextError = false,
+            )
+            return state.copy(
+                candidates = nextCandidates,
+                errorFlags = nextErrors,
+                hintCellIndex = null,
+                banner = null,
+                undoStack = state.undoStack + delta,
+                redoStack = emptyList(),
+            )
+        }
 
         val nextEntries = state.userEntries.toMutableList().apply { this[idx] = 0 }
         val nextCandidates = state.candidates.toMutableList().apply { this[idx] = 0 }
+        val nextAutoExcluded = state.autoCandidateExcluded.toMutableList().apply { this[idx] = 0 }
         val nextErrors = state.errorFlags.toMutableList().apply { this[idx] = false }
         val delta = UndoDelta(
             cellIndex = idx,
@@ -106,13 +168,15 @@ object GameReducer {
             nextValue = 0,
             prevCandidates = prevCand,
             nextCandidates = 0,
+            prevAutoExcluded = prevAutoExcluded,
+            nextAutoExcluded = 0,
             prevError = prevErr,
             nextError = false,
-            removedPeerCandidates = emptyList(),
         )
         return state.copy(
             userEntries = nextEntries,
             candidates = nextCandidates,
+            autoCandidateExcluded = nextAutoExcluded,
             errorFlags = nextErrors,
             hintCellIndex = null,
             banner = null,
@@ -125,11 +189,9 @@ object GameReducer {
         if (state.completion != null || state.undoStack.isEmpty()) return state
         val delta = state.undoStack.last()
         val nextEntries = state.userEntries.toMutableList().apply { this[delta.cellIndex] = delta.prevValue }
-        val nextCandidates = state.candidates.toMutableList().apply {
-            this[delta.cellIndex] = delta.prevCandidates
-            for ((peer, bit) in delta.removedPeerCandidates) {
-                this[peer] = this[peer] or bit
-            }
+        val nextCandidates = state.candidates.toMutableList().apply { this[delta.cellIndex] = delta.prevCandidates }
+        val nextAutoExcluded = state.autoCandidateExcluded.toMutableList().apply {
+            this[delta.cellIndex] = delta.prevAutoExcluded
         }
         val nextErrors = state.errorFlags.toMutableList().apply { this[delta.cellIndex] = delta.prevError }
         val banner = if (isFullBoardWithErrors(state.givens, nextEntries, state.solution)) {
@@ -140,6 +202,7 @@ object GameReducer {
         return state.copy(
             userEntries = nextEntries,
             candidates = nextCandidates,
+            autoCandidateExcluded = nextAutoExcluded,
             errorFlags = nextErrors,
             hintCellIndex = null,
             banner = banner,
@@ -152,11 +215,9 @@ object GameReducer {
         if (state.completion != null || state.redoStack.isEmpty()) return state
         val delta = state.redoStack.last()
         val nextEntries = state.userEntries.toMutableList().apply { this[delta.cellIndex] = delta.nextValue }
-        val nextCandidates = state.candidates.toMutableList().apply {
-            this[delta.cellIndex] = delta.nextCandidates
-            for ((peer, bit) in delta.removedPeerCandidates) {
-                this[peer] = this[peer] and bit.inv()
-            }
+        val nextCandidates = state.candidates.toMutableList().apply { this[delta.cellIndex] = delta.nextCandidates }
+        val nextAutoExcluded = state.autoCandidateExcluded.toMutableList().apply {
+            this[delta.cellIndex] = delta.nextAutoExcluded
         }
         val nextErrors = state.errorFlags.toMutableList().apply { this[delta.cellIndex] = delta.nextError }
         val banner = if (isFullBoardWithErrors(state.givens, nextEntries, state.solution)) {
@@ -167,6 +228,7 @@ object GameReducer {
         return state.copy(
             userEntries = nextEntries,
             candidates = nextCandidates,
+            autoCandidateExcluded = nextAutoExcluded,
             errorFlags = nextErrors,
             hintCellIndex = null,
             banner = banner,
@@ -288,8 +350,32 @@ object GameReducer {
 
     private fun toggleCandidate(state: GameUiState, idx: Int, digit: Int): GameUiState {
         if (state.userEntries[idx] != 0) return state
+        val bit = BoardGeometry.digitBit(digit)
+        if (state.autoCandidates) {
+            val prevExcluded = state.autoCandidateExcluded[idx]
+            val nextExcluded = prevExcluded xor bit
+            val nextAutoExcluded = state.autoCandidateExcluded.toMutableList().apply {
+                this[idx] = nextExcluded
+            }
+            val delta = UndoDelta(
+                cellIndex = idx,
+                prevValue = 0,
+                nextValue = 0,
+                prevCandidates = state.candidates[idx],
+                nextCandidates = state.candidates[idx],
+                prevAutoExcluded = prevExcluded,
+                nextAutoExcluded = nextExcluded,
+                prevError = state.errorFlags[idx],
+                nextError = state.errorFlags[idx],
+            )
+            return state.copy(
+                autoCandidateExcluded = nextAutoExcluded,
+                undoStack = state.undoStack + delta,
+                redoStack = emptyList(),
+            )
+        }
         val prevCand = state.candidates[idx]
-        val nextCand = prevCand xor BoardGeometry.digitBit(digit)
+        val nextCand = prevCand xor bit
         val nextCandidates = state.candidates.toMutableList().apply { this[idx] = nextCand }
         val delta = UndoDelta(
             cellIndex = idx,
@@ -297,9 +383,10 @@ object GameReducer {
             nextValue = 0,
             prevCandidates = prevCand,
             nextCandidates = nextCand,
+            prevAutoExcluded = state.autoCandidateExcluded[idx],
+            nextAutoExcluded = state.autoCandidateExcluded[idx],
             prevError = state.errorFlags[idx],
             nextError = state.errorFlags[idx],
-            removedPeerCandidates = emptyList(),
         )
         return state.copy(
             candidates = nextCandidates,
@@ -319,9 +406,11 @@ object GameReducer {
     ): GameUiState {
         val prevVal = state.userEntries[idx]
         val prevCand = state.candidates[idx]
+        val prevAutoExcluded = state.autoCandidateExcluded[idx]
         val prevErr = state.errorFlags[idx]
         val nextVal = if (prevVal == digit) 0 else digit
         val nextCand = if (nextVal != 0) 0 else prevCand
+        val nextAutoExcludedVal = if (nextVal != 0) 0 else prevAutoExcluded
 
         val isWrong = nextVal != 0 && nextVal != state.solution[idx]
         val nextErr = nextVal != 0 && settings.autoCheck && isWrong
@@ -329,25 +418,10 @@ object GameReducer {
 
         val nextEntries = state.userEntries.toMutableList().apply { this[idx] = nextVal }
         val nextCandidates = state.candidates.toMutableList().apply { this[idx] = nextCand }
-        val nextErrors = state.errorFlags.toMutableList().apply { this[idx] = nextErr }
-
-        val shouldAutoRemove = nextVal != 0 &&
-            settings.autoRemoveCandidates &&
-            (!settings.autoCheck || !isWrong)
-
-        val removedPeerCandidates = mutableListOf<Pair<Int, Int>>()
-        if (shouldAutoRemove) {
-            val bit = BoardGeometry.digitBit(nextVal)
-            val clearBit = bit.inv()
-            val peers = BoardGeometry.PEERS[idx]
-            for (i in peers.indices) {
-                val peer = peers[i]
-                if (state.givens[peer] == 0 && nextEntries[peer] == 0 && (nextCandidates[peer] and bit) != 0) {
-                    nextCandidates[peer] = nextCandidates[peer] and clearBit
-                    removedPeerCandidates.add(peer to bit)
-                }
-            }
+        val nextAutoExcluded = state.autoCandidateExcluded.toMutableList().apply {
+            this[idx] = nextAutoExcludedVal
         }
+        val nextErrors = state.errorFlags.toMutableList().apply { this[idx] = nextErr }
 
         val delta = UndoDelta(
             cellIndex = idx,
@@ -355,9 +429,10 @@ object GameReducer {
             nextValue = nextVal,
             prevCandidates = prevCand,
             nextCandidates = nextCand,
+            prevAutoExcluded = prevAutoExcluded,
+            nextAutoExcluded = nextAutoExcludedVal,
             prevError = prevErr,
             nextError = nextErr,
-            removedPeerCandidates = removedPeerCandidates,
         )
 
         val nextMistakesCount = state.mistakesCount + addedMistakes
@@ -400,6 +475,7 @@ object GameReducer {
         return state.copy(
             userEntries = nextEntries,
             candidates = nextCandidates,
+            autoCandidateExcluded = nextAutoExcluded,
             errorFlags = nextErrors,
             hintCellIndex = nextHint,
             mistakesCount = nextMistakesCount,

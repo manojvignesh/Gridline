@@ -110,13 +110,6 @@ fun SettingsScreen(
                 checked = settings.autoCheck,
                 onCheckedChange = { onUpdateSettings(settings.copy(autoCheck = it)) },
             )
-            SettingsDivider()
-            GridlineSwitchRow(
-                title = "Auto-remove Candidates",
-                description = "Clear matching candidates from peer cells when placing a Normal digit.",
-                checked = settings.autoRemoveCandidates,
-                onCheckedChange = { onUpdateSettings(settings.copy(autoRemoveCandidates = it)) },
-            )
         }
 
         Spacer(modifier = Modifier.height(GridlineSpacing.gutterXl))
