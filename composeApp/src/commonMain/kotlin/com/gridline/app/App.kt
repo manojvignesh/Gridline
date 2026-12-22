@@ -1,5 +1,13 @@
 package com.gridline.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,10 +17,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,16 +45,29 @@ import com.gridline.app.platform.KeyValueStorage
 import com.gridline.app.platform.PlatformSharer
 import com.gridline.app.platform.PlatformSoundPlayer
 import com.gridline.app.theme.GridlineTheme
+import com.gridline.app.ui.components.LocalHapticEnabled
 import com.gridline.app.ui.game.GameScreen
 import com.gridline.app.ui.home.HomeScreen
 import com.gridline.app.ui.home.PendingStartAction
 import com.gridline.app.ui.settings.SettingsScreen
 import com.gridline.app.ui.stats.StatsScreen
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private fun AppRoute.transitionDepth(): Int = when (this) {
+    AppRoute.HOME -> 0
+    AppRoute.STATS -> 1
+    AppRoute.GAME -> 1
+    AppRoute.SETTINGS -> 2
+}
 
 @Composable
 fun GridlineApp(
@@ -52,12 +75,18 @@ fun GridlineApp(
     sharer: PlatformSharer,
     soundPlayer: PlatformSoundPlayer,
     currentTimeEpochMs: () -> Long,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    appVersion: String = "0.1.0",
     onRegisterBackgroundHook: ((() -> Unit) -> Unit) = {},
     onRegisterBackHandler: ((() -> Boolean) -> Unit) = {},
     onDarkThemeChanged: (Boolean) -> Unit = {},
 ) {
     val repository = remember(storage) { GridlineRepository(storage) }
     val scope = rememberCoroutineScope()
+    val ioScope = remember(ioDispatcher) { CoroutineScope(SupervisorJob() + ioDispatcher) }
+    DisposableEffect(ioScope) {
+        onDispose { ioScope.cancel() }
+    }
     val haptic = LocalHapticFeedback.current
 
     var settings by remember { mutableStateOf(repository.loadSettings()) }
@@ -68,6 +97,10 @@ fun GridlineApp(
     var route by remember { mutableStateOf(AppRoute.HOME) }
     var settingsReturnRoute by remember { mutableStateOf(AppRoute.HOME) }
     var gameState by remember { mutableStateOf<GameUiState?>(null) }
+    // Retained during GAME -> HOME exit transition so the screen never blinks blank mid-slide.
+    var lastGameState by remember { mutableStateOf<GameUiState?>(null) }
+    // Isolated timer state so 1s ticks NEVER recompose GameScreen or SudokuBoard.
+    var timerSeconds by remember { mutableIntStateOf(0) }
 
     var showCheckDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
@@ -75,32 +108,45 @@ fun GridlineApp(
     var pendingReplaceAction by remember { mutableStateOf<PendingStartAction?>(null) }
     var lastHandledCompletionId by remember { mutableStateOf<String?>(null) }
     var idCounter by remember { mutableLongStateOf(0L) }
+    val pendingSaveJob = remember { mutableStateOf<Job?>(null) }
 
-    // Cache givens count off the main thread per seed so Home resume card never blocks UI or regenerates per tick.
+    // Keep latest values accessible inside stable remember'd callbacks.
+    val currentRouteState = rememberUpdatedState(route)
+    val currentGameState = rememberUpdatedState(gameState)
+    val currentSettingsState = rememberUpdatedState(settings)
+    val currentHistoryState = rememberUpdatedState(history)
+    val currentTimerSecondsState = rememberUpdatedState(timerSeconds)
+    val currentShowShare = rememberUpdatedState(showShareDialog)
+    val currentShowCheck = rememberUpdatedState(showCheckDialog)
+    val currentSettingsReturn = rememberUpdatedState(settingsReturnRoute)
+
+    // Keep lastGameState populated whenever gameState is non-null.
+    if (gameState != null && lastGameState !== gameState) {
+        lastGameState = gameState
+    }
+
+    // Cache givens count off the main thread ONLY while on HOME route so Game ticks/taps never touch it.
     var cachedActiveSeed by remember { mutableStateOf<String?>(null) }
     var cachedActiveGivens by remember { mutableStateOf<IntArray?>(null) }
-    val activeSeedForCache = activeGame?.seed
-    LaunchedEffect(activeSeedForCache, gameState?.seed) {
-        if (activeSeedForCache == null) {
-            cachedActiveSeed = null
-            cachedActiveGivens = null
-            return@LaunchedEffect
-        }
-        val inMemory = gameState
-        if (inMemory != null && inMemory.seed == activeSeedForCache) {
-            cachedActiveSeed = activeSeedForCache
+    val activeSeedForHomeCache = if (route == AppRoute.HOME) activeGame?.seed else null
+    LaunchedEffect(activeSeedForHomeCache) {
+        if (activeSeedForHomeCache == null) return@LaunchedEffect
+        val inMemory = currentGameState.value
+        if (inMemory != null && inMemory.seed == activeSeedForHomeCache) {
+            cachedActiveSeed = activeSeedForHomeCache
             cachedActiveGivens = inMemory.givens.toIntArray()
             return@LaunchedEffect
         }
-        if (cachedActiveSeed != activeSeedForCache || cachedActiveGivens == null) {
+        if (cachedActiveSeed != activeSeedForHomeCache || cachedActiveGivens == null) {
             val givens = withContext(Dispatchers.Default) {
-                PuzzleGenerator.generatePuzzle(activeSeedForCache).givens
+                PuzzleGenerator.generatePuzzle(activeSeedForHomeCache).givens
             }
-            cachedActiveSeed = activeSeedForCache
+            cachedActiveSeed = activeSeedForHomeCache
             cachedActiveGivens = givens
         }
     }
-    val activeGameFilledCount = remember(activeGame, cachedActiveSeed, cachedActiveGivens) {
+    val activeGameFilledCount = remember(route, activeGame, cachedActiveSeed, cachedActiveGivens) {
+        if (route != AppRoute.HOME) return@remember 0
         val active = activeGame ?: return@remember 0
         val givens = if (cachedActiveSeed == active.seed) cachedActiveGivens else null
         var count = 0
@@ -121,19 +167,33 @@ fun GridlineApp(
         onDarkThemeChanged(darkTheme)
     }
 
+    val syncTimerIntoState = remember {
+        { state: GameUiState ->
+            val t = currentTimerSecondsState.value
+            if (state.elapsedSeconds == t) state else state.copy(elapsedSeconds = t)
+        }
+    }
+
+    val flushActiveSnapshotNow = remember(repository, ioScope, currentTimeEpochMs) {
+        { state: GameUiState ->
+            if (state.completion == null) {
+                pendingSaveJob.value?.cancel()
+                pendingSaveJob.value = null
+                val synced = syncTimerIntoState(state)
+                val snapshot = synced.toActiveGame(currentTimeEpochMs())
+                activeGame = snapshot
+                ioScope.launch {
+                    repository.saveActiveGame(snapshot)
+                }
+            }
+        }
+    }
+
     fun updateSettings(next: com.gridline.app.domain.Settings) {
         val prev = settings
         settings = next
-        repository.saveSettings(next)
+        ioScope.launch { repository.saveSettings(next) }
         gameState = gameState?.let { GameReducer.applySettingsChange(it, prev, next) }
-    }
-
-    fun persistActiveSnapshot(state: GameUiState) {
-        if (state.completion == null) {
-            val snapshot = state.toActiveGame(currentTimeEpochMs())
-            activeGame = snapshot
-            repository.saveActiveGame(snapshot)
-        }
     }
 
     fun startNewPuzzle(difficulty: Difficulty) {
@@ -150,11 +210,13 @@ fun GridlineApp(
             }
             val updatedSeen = seenSeeds + puzzle.seed
             seenSeeds = updatedSeen
-            repository.saveSeenSeeds(updatedSeen)
+            ioScope.launch { repository.saveSeenSeeds(updatedSeen) }
 
             val fresh = GameReducer.startNew(puzzle)
+            timerSeconds = fresh.elapsedSeconds
+            lastGameState = fresh
             gameState = fresh
-            persistActiveSnapshot(fresh)
+            flushActiveSnapshotNow(fresh)
             route = AppRoute.GAME
             isGenerating = false
         }
@@ -171,11 +233,13 @@ fun GridlineApp(
             }
             val updatedSeen = seenSeeds + puzzle.seed
             seenSeeds = updatedSeen
-            repository.saveSeenSeeds(updatedSeen)
+            ioScope.launch { repository.saveSeenSeeds(updatedSeen) }
 
             val fresh = GameReducer.startNew(puzzle)
+            timerSeconds = fresh.elapsedSeconds
+            lastGameState = fresh
             gameState = fresh
-            persistActiveSnapshot(fresh)
+            flushActiveSnapshotNow(fresh)
             route = AppRoute.GAME
             isGenerating = false
         }
@@ -185,7 +249,10 @@ fun GridlineApp(
         val active = activeGame ?: return
         val current = gameState
         if (current != null && current.seed == active.seed && current.completion == null) {
-            gameState = GameReducer.setManualPaused(current, false)
+            val resumed = GameReducer.setManualPaused(syncTimerIntoState(current), false)
+            timerSeconds = resumed.elapsedSeconds
+            lastGameState = resumed
+            gameState = resumed
             route = AppRoute.GAME
             return
         }
@@ -200,90 +267,222 @@ fun GridlineApp(
                 active = active,
                 startBackgroundPaused = false,
             )
+            timerSeconds = restored.elapsedSeconds
+            lastGameState = restored
             gameState = restored
             route = AppRoute.GAME
             isGenerating = false
         }
     }
 
-    fun sharePuzzle(seed: String, difficulty: Difficulty) {
-        sharer.shareText(
-            text = "Try this ${difficulty.label} Gridline Sudoku puzzle: $seed",
-            title = "Share Gridline Puzzle",
-        )
-    }
-
-    fun setShareDialogOpen(open: Boolean) {
-        showShareDialog = open
-        gameState = gameState?.let { GameReducer.setModalPaused(it, open || showCheckDialog) }
-    }
-
-    fun setCheckDialogOpen(open: Boolean) {
-        showCheckDialog = open
-        gameState = gameState?.let { GameReducer.setModalPaused(it, open || showShareDialog) }
-    }
-
-    fun navigateToSettings(from: AppRoute) {
-        settingsReturnRoute = from
-        if (from == AppRoute.GAME) {
-            gameState = gameState?.let { GameReducer.setSettingsPaused(it, true) }
+    val sharePuzzle = remember(sharer) {
+        { seed: String, difficulty: Difficulty ->
+            sharer.shareText(
+                text = "Try this ${difficulty.label} Gridline Sudoku puzzle: $seed",
+                title = "Share Gridline Puzzle",
+            )
         }
-        route = AppRoute.SETTINGS
     }
 
-    fun navigateBackFromSettings() {
-        val target = settingsReturnRoute
-        if (target == AppRoute.GAME) {
-            gameState = gameState?.let { GameReducer.setSettingsPaused(it, false) }
+    val setShareDialogOpen = remember {
+        { open: Boolean ->
+            showShareDialog = open
+            val current = currentGameState.value
+            if (current != null) {
+                gameState = GameReducer.setModalPaused(syncTimerIntoState(current), open || currentShowCheck.value)
+            }
         }
-        route = target
     }
 
-    fun navigateHomeFromGame() {
-        showCheckDialog = false
-        showShareDialog = false
-        val current = gameState
-        if (current != null && current.completion == null) {
-            val paused = GameReducer.setModalPaused(current, false)
-            persistActiveSnapshot(paused)
-            gameState = paused
-        } else {
-            gameState = null
+    val setCheckDialogOpen = remember {
+        { open: Boolean ->
+            showCheckDialog = open
+            val current = currentGameState.value
+            if (current != null) {
+                gameState = GameReducer.setModalPaused(syncTimerIntoState(current), open || currentShowShare.value)
+            }
         }
-        route = AppRoute.HOME
     }
+
+    val navigateToSettings = remember {
+        { from: AppRoute ->
+            settingsReturnRoute = from
+            if (from == AppRoute.GAME) {
+                val current = currentGameState.value
+                if (current != null) {
+                    val paused = GameReducer.setSettingsPaused(syncTimerIntoState(current), true)
+                    gameState = paused
+                    flushActiveSnapshotNow(paused)
+                }
+            }
+            route = AppRoute.SETTINGS
+        }
+    }
+
+    val navigateBackFromSettings = remember {
+        {
+            val target = currentSettingsReturn.value
+            if (target == AppRoute.GAME) {
+                val current = currentGameState.value
+                if (current != null) {
+                    gameState = GameReducer.setSettingsPaused(syncTimerIntoState(current), false)
+                }
+            }
+            route = target
+        }
+    }
+
+    val navigateHomeFromGame = remember {
+        {
+            showCheckDialog = false
+            showShareDialog = false
+            val current = currentGameState.value
+            if (current != null && current.completion == null) {
+                val paused = GameReducer.setModalPaused(syncTimerIntoState(current), false)
+                flushActiveSnapshotNow(paused)
+                lastGameState = paused
+                gameState = paused
+            } else {
+                // Keep lastGameState intact during GAME -> HOME exit slide animation.
+                gameState = null
+            }
+            route = AppRoute.HOME
+        }
+    }
+
+    // Stable GameScreen callbacks (never capture gameState directly inside lambdas).
+    val onGameBack = remember { { navigateHomeFromGame() } }
+    val onGameOpenSettings = remember { { navigateToSettings(AppRoute.GAME) } }
+    val onGameOpenShare = remember { { setShareDialogOpen(true) } }
+    val onGameDismissShare = remember { { setShareDialogOpen(false) } }
+    val onGameOpenCheck = remember { { setCheckDialogOpen(true) } }
+    val onGameDismissCheck = remember { { setCheckDialogOpen(false) } }
+    val onGamePauseToggle = remember(haptic) {
+        {
+            val current = currentGameState.value
+            if (current != null) {
+                if (currentSettingsState.value.hapticFeedback) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                val toggled = GameReducer.setManualPaused(syncTimerIntoState(current), !current.manualPaused)
+                gameState = toggled
+                if (toggled.manualPaused) {
+                    flushActiveSnapshotNow(toggled)
+                }
+            }
+        }
+    }
+    val onGameResumeFromPause = remember {
+        {
+            val current = currentGameState.value
+            if (current != null) {
+                gameState = GameReducer.setManualPaused(syncTimerIntoState(current), false)
+            }
+        }
+    }
+    val onGameCellClick = remember(haptic) {
+        { idx: Int ->
+            val current = currentGameState.value
+            if (current != null && current.selectedIndex != idx) {
+                if (currentSettingsState.value.hapticFeedback) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                gameState = GameReducer.selectCell(current, idx)
+            }
+        }
+    }
+    val onGameDigitClick = remember(haptic, currentTimeEpochMs) {
+        { digit: Int ->
+            val current = currentGameState.value
+            if (current != null) {
+                val activeSettings = currentSettingsState.value
+                if (activeSettings.hapticFeedback) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                val synced = syncTimerIntoState(current)
+                gameState = GameReducer.enterDigit(
+                    state = synced,
+                    digit = digit,
+                    settings = activeSettings,
+                    history = currentHistoryState.value,
+                    nowMs = currentTimeEpochMs(),
+                    nextId = { "${currentTimeEpochMs()}-${++idCounter}" },
+                )
+            }
+        }
+    }
+    val onGameModeChange = remember {
+        { mode: com.gridline.app.domain.InputMode ->
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.setInputMode(current, mode)
+        }
+    }
+    val onGameAutoCandidatesChange = remember {
+        { enabled: Boolean ->
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.setAutoCandidates(current, enabled)
+        }
+    }
+    val onGameUndo = remember {
+        {
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.undo(current)
+        }
+    }
+    val onGameRedo = remember {
+        {
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.redo(current)
+        }
+    }
+    val onGameErase = remember {
+        {
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.erase(current)
+        }
+    }
+    val onGameHint = remember {
+        {
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.requestHint(current)
+        }
+    }
+    val onGameManualCheck = remember {
+        { scopeChoice: com.gridline.app.domain.CheckScope ->
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.manualCheck(current, scopeChoice)
+        }
+    }
+    val onGameDismissBanner = remember {
+        {
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.dismissBanner(current)
+        }
+    }
+    val onGameDismissToast = remember {
+        {
+            val current = currentGameState.value
+            if (current != null) gameState = GameReducer.dismissToast(current)
+        }
+    }
+    val elapsedSecondsProvider = remember { { currentTimerSecondsState.value } }
 
     // Register background pause + immediate persistence hook (onPause/onStop on Android).
-    // Also keeps callbacks fresh without stale closure state.
-    val currentRouteState = rememberUpdatedState(route)
-    val currentGameState = rememberUpdatedState(gameState)
-    val currentShowShare = rememberUpdatedState(showShareDialog)
-    val currentShowCheck = rememberUpdatedState(showCheckDialog)
-    val currentSettingsReturn = rememberUpdatedState(settingsReturnRoute)
-
     DisposableEffect(Unit) {
         onRegisterBackgroundHook {
             val current = currentGameState.value
             if (current != null && current.completion == null && currentRouteState.value == AppRoute.GAME) {
-                val paused = GameReducer.onBackground(current)
+                val paused = GameReducer.onBackground(syncTimerIntoState(current))
                 gameState = paused
-                val snapshot = paused.toActiveGame(currentTimeEpochMs())
-                activeGame = snapshot
-                repository.saveActiveGame(snapshot)
+                flushActiveSnapshotNow(paused)
             } else if (current != null && current.completion == null) {
-                val snapshot = current.toActiveGame(currentTimeEpochMs())
-                activeGame = snapshot
-                repository.saveActiveGame(snapshot)
+                flushActiveSnapshotNow(current)
             }
         }
         onRegisterBackHandler {
             when (currentRouteState.value) {
                 AppRoute.SETTINGS -> {
-                    val target = currentSettingsReturn.value
-                    if (target == AppRoute.GAME) {
-                        gameState = currentGameState.value?.let { GameReducer.setSettingsPaused(it, false) }
-                    }
-                    route = target
+                    navigateBackFromSettings()
                     true
                 }
                 AppRoute.STATS -> {
@@ -293,33 +492,15 @@ fun GridlineApp(
                 AppRoute.GAME -> {
                     when {
                         currentShowShare.value -> {
-                            showShareDialog = false
-                            gameState = currentGameState.value?.let {
-                                GameReducer.setModalPaused(it, currentShowCheck.value)
-                            }
+                            setShareDialogOpen(false)
                             true
                         }
                         currentShowCheck.value -> {
-                            showCheckDialog = false
-                            gameState = currentGameState.value?.let {
-                                GameReducer.setModalPaused(it, currentShowShare.value)
-                            }
+                            setCheckDialogOpen(false)
                             true
                         }
                         else -> {
-                            showCheckDialog = false
-                            showShareDialog = false
-                            val current = currentGameState.value
-                            if (current != null && current.completion == null) {
-                                val paused = GameReducer.setModalPaused(current, false)
-                                val snapshot = paused.toActiveGame(currentTimeEpochMs())
-                                activeGame = snapshot
-                                repository.saveActiveGame(snapshot)
-                                gameState = paused
-                            } else {
-                                gameState = null
-                            }
-                            route = AppRoute.HOME
+                            navigateHomeFromGame()
                             true
                         }
                     }
@@ -330,189 +511,186 @@ fun GridlineApp(
         onDispose {}
     }
 
-    // 1-second timer coroutine gated strictly on isTimerRunning (and only while on GAME route).
+    // 1-second timer coroutine gated strictly on isTimerRunning (mutates isolated timerSeconds only!).
     val timerRunning = route == AppRoute.GAME && gameState?.isTimerRunning == true
     val activeSeed = gameState?.seed
     LaunchedEffect(timerRunning, activeSeed) {
         if (!timerRunning) return@LaunchedEffect
         while (isActive) {
             delay(1000L)
-            gameState = gameState?.let(GameReducer::tickSecond)
+            timerSeconds += 1
         }
     }
 
-    // Avoid Dispatchers.IO inside commonMain if building for non-JVM targets later.
-    LaunchedEffect(gameState) {
-        val current = gameState ?: return@LaunchedEffect
-        val completion = current.completion
-        if (completion != null) {
-            if (lastHandledCompletionId != completion.record.id) {
-                lastHandledCompletionId = completion.record.id
-                val updatedHistory = listOf(completion.record) + history
-                history = updatedHistory
-                activeGame = null
-                withContext(Dispatchers.Default) {
-                    repository.saveHistory(updatedHistory)
-                    repository.clearActiveGame()
-                }
-                if (settings.soundOnCompletion) {
-                    soundPlayer.playCompletionChime()
-                }
-                if (settings.hapticFeedback) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                }
+    // Immediate persistence on completion (no debounce).
+    val completion = gameState?.completion
+    LaunchedEffect(completion) {
+        val currentCompletion = completion ?: return@LaunchedEffect
+        if (lastHandledCompletionId != currentCompletion.record.id) {
+            lastHandledCompletionId = currentCompletion.record.id
+            pendingSaveJob.value?.cancel()
+            pendingSaveJob.value = null
+            val updatedHistory = listOf(currentCompletion.record) + history
+            history = updatedHistory
+            activeGame = null
+            ioScope.launch {
+                repository.saveHistory(updatedHistory)
+                repository.clearActiveGame()
             }
-        } else {
-            val snapshot = current.toActiveGame(currentTimeEpochMs())
-            activeGame = snapshot
-            withContext(Dispatchers.Default) {
+            if (settings.soundOnCompletion) {
+                soundPlayer.playCompletionChime()
+            }
+            if (settings.hapticFeedback) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
+    }
+
+    // Debounced persistence (500ms) ONLY on durable board content changes
+    // (NOT on selectCell and NOT on 1s timer ticks!).
+    val persistenceKey = remember(gameState) {
+        val current = gameState
+        if (current != null && current.completion == null) current.persistenceContentKey() else null
+    }
+    LaunchedEffect(persistenceKey) {
+        val key = persistenceKey ?: return@LaunchedEffect
+        pendingSaveJob.value?.cancel()
+        val job = ioScope.launch {
+            delay(500L)
+            val latest = currentGameState.value ?: return@launch
+            if (latest.completion == null && latest.seed == key.seed) {
+                val snapshot = syncTimerIntoState(latest).toActiveGame(currentTimeEpochMs())
                 repository.saveActiveGame(snapshot)
             }
         }
+        pendingSaveJob.value = job
     }
 
     GridlineTheme(darkTheme = darkTheme) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.systemBars),
+        CompositionLocalProvider(LocalHapticEnabled provides settings.hapticFeedback) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
             ) {
-                when (route) {
-                    AppRoute.HOME -> HomeScreen(
-                        activeGame = activeGame,
-                        activeGameFilledCount = activeGameFilledCount,
-                        history = history,
-                        isGenerating = isGenerating,
-                        pendingReplaceAction = pendingReplaceAction,
-                        onContinueGame = ::continueActiveGame,
-                        onRequestNewDifficulty = { difficulty ->
-                            if (activeGame != null) {
-                                pendingReplaceAction = PendingStartAction.NewDifficulty(difficulty)
-                            } else {
-                                startNewPuzzle(difficulty)
-                            }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.systemBars),
+                ) {
+                    AnimatedContent(
+                        targetState = route,
+                        transitionSpec = {
+                            val forward = targetState.transitionDepth() >= initialState.transitionDepth()
+                            val enterOffset = if (forward) { w: Int -> w / 10 } else { w: Int -> -w / 10 }
+                            val exitOffset = if (forward) { w: Int -> -w / 10 } else { w: Int -> w / 10 }
+                            (slideInHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                initialOffsetX = enterOffset,
+                            ) + fadeIn(tween(220, easing = FastOutSlowInEasing)))
+                                .togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = tween(150, easing = FastOutSlowInEasing),
+                                        targetOffsetX = exitOffset,
+                                    ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                                )
                         },
-                        onRequestLoadSeed = { canonical ->
-                            if (activeGame != null) {
-                                pendingReplaceAction = PendingStartAction.LoadSeed(canonical)
-                            } else {
-                                startSeedPuzzle(canonical)
-                            }
-                        },
-                        onConfirmReplace = {
-                            val pending = pendingReplaceAction
-                            pendingReplaceAction = null
-                            when (pending) {
-                                is PendingStartAction.NewDifficulty -> startNewPuzzle(pending.difficulty)
-                                is PendingStartAction.LoadSeed -> startSeedPuzzle(pending.canonicalSeed)
-                                null -> Unit
-                            }
-                        },
-                        onDismissReplace = { pendingReplaceAction = null },
-                        onOpenStats = { route = AppRoute.STATS },
-                        onOpenSettings = { navigateToSettings(AppRoute.HOME) },
-                    )
+                        label = "routeTransition",
+                    ) { targetRoute ->
+                        when (targetRoute) {
+                            AppRoute.HOME -> HomeScreen(
+                                activeGame = activeGame,
+                                activeGameFilledCount = activeGameFilledCount,
+                                history = history,
+                                isGenerating = isGenerating,
+                                pendingReplaceAction = pendingReplaceAction,
+                                onContinueGame = ::continueActiveGame,
+                                onRequestNewDifficulty = { difficulty ->
+                                    if (activeGame != null) {
+                                        pendingReplaceAction = PendingStartAction.NewDifficulty(difficulty)
+                                    } else {
+                                        startNewPuzzle(difficulty)
+                                    }
+                                },
+                                onRequestLoadSeed = { canonical ->
+                                    if (activeGame != null) {
+                                        pendingReplaceAction = PendingStartAction.LoadSeed(canonical)
+                                    } else {
+                                        startSeedPuzzle(canonical)
+                                    }
+                                },
+                                onConfirmReplace = {
+                                    val pending = pendingReplaceAction
+                                    pendingReplaceAction = null
+                                    when (pending) {
+                                        is PendingStartAction.NewDifficulty -> startNewPuzzle(pending.difficulty)
+                                        is PendingStartAction.LoadSeed -> startSeedPuzzle(pending.canonicalSeed)
+                                        null -> Unit
+                                    }
+                                },
+                                onDismissReplace = { pendingReplaceAction = null },
+                                onOpenStats = { route = AppRoute.STATS },
+                                onOpenSettings = { navigateToSettings(AppRoute.HOME) },
+                            )
 
-                    AppRoute.GAME -> {
-                        val current = gameState
-                        if (current != null) {
-                            GameScreen(
-                                state = current,
-                                settings = settings,
-                                showCheckDialog = showCheckDialog,
-                                showShareDialog = showShareDialog,
-                                onBack = ::navigateHomeFromGame,
-                                onOpenSettings = { navigateToSettings(AppRoute.GAME) },
-                                onOpenShare = { setShareDialogOpen(true) },
-                                onDismissShare = { setShareDialogOpen(false) },
-                                onOpenCheck = { setCheckDialogOpen(true) },
-                                onDismissCheck = { setCheckDialogOpen(false) },
-                                onPauseToggle = {
-                                    if (settings.hapticFeedback) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    gameState = GameReducer.setManualPaused(current, !current.manualPaused)
-                                },
-                                onResumeFromPause = {
-                                    gameState = GameReducer.setManualPaused(current, false)
-                                },
-                                onCellClick = { idx ->
-                                    gameState = GameReducer.selectCell(current, idx)
-                                },
-                                onDigitClick = { digit ->
-                                    if (settings.hapticFeedback) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    val next = GameReducer.enterDigit(
+                            AppRoute.GAME -> {
+                                // Use lastGameState during GAME -> HOME exit slide so screen never blinks blank.
+                                val current = gameState ?: lastGameState
+                                if (current != null) {
+                                    GameScreen(
                                         state = current,
-                                        digit = digit,
                                         settings = settings,
-                                        history = history,
-                                        nowMs = currentTimeEpochMs(),
-                                        nextId = {
-                                            "${currentTimeEpochMs()}-${++idCounter}"
+                                        showCheckDialog = showCheckDialog,
+                                        showShareDialog = showShareDialog,
+                                        onBack = onGameBack,
+                                        onOpenSettings = onGameOpenSettings,
+                                        onOpenShare = onGameOpenShare,
+                                        onDismissShare = onGameDismissShare,
+                                        onOpenCheck = onGameOpenCheck,
+                                        onDismissCheck = onGameDismissCheck,
+                                        onPauseToggle = onGamePauseToggle,
+                                        onResumeFromPause = onGameResumeFromPause,
+                                        onCellClick = onGameCellClick,
+                                        onDigitClick = onGameDigitClick,
+                                        onModeChange = onGameModeChange,
+                                        onAutoCandidatesChange = onGameAutoCandidatesChange,
+                                        onUndo = onGameUndo,
+                                        onRedo = onGameRedo,
+                                        onErase = onGameErase,
+                                        onHint = onGameHint,
+                                        onManualCheck = onGameManualCheck,
+                                        onDismissBanner = onGameDismissBanner,
+                                        onDismissToast = onGameDismissToast,
+                                        onShareSeed = sharePuzzle,
+                                        onNewPuzzleSameDifficulty = {
+                                            currentGameState.value?.let { startNewPuzzle(it.difficulty) }
                                         },
+                                        elapsedSecondsProvider = elapsedSecondsProvider,
                                     )
-                                    gameState = next
+                                }
+                            }
+
+                            AppRoute.STATS -> StatsScreen(
+                                history = history,
+                                onBack = { route = AppRoute.HOME },
+                                onShareSeed = sharePuzzle,
+                                onPlaySeedAgain = { canonical ->
+                                    if (activeGame != null) {
+                                        pendingReplaceAction = PendingStartAction.LoadSeed(canonical)
+                                        route = AppRoute.HOME
+                                    } else {
+                                        startSeedPuzzle(canonical)
+                                    }
                                 },
-                                onModeChange = { mode ->
-                                    gameState = GameReducer.setInputMode(current, mode)
-                                },
-                                onAutoCandidatesChange = { enabled ->
-                                    gameState = GameReducer.setAutoCandidates(current, enabled)
-                                },
-                                onUndo = {
-                                    gameState = GameReducer.undo(current)
-                                },
-                                onRedo = {
-                                    gameState = GameReducer.redo(current)
-                                },
-                                onErase = {
-                                    gameState = GameReducer.erase(current)
-                                },
-                                onHint = {
-                                    gameState = GameReducer.requestHint(current)
-                                },
-                                onManualCheck = { checkScope ->
-                                    gameState = GameReducer.manualCheck(current, checkScope)
-                                },
-                                onDismissBanner = {
-                                    gameState = GameReducer.dismissBanner(current)
-                                },
-                                onDismissToast = {
-                                    gameState = GameReducer.dismissToast(current)
-                                },
-                                onShareSeed = ::sharePuzzle,
-                                onNewPuzzleSameDifficulty = {
-                                    startNewPuzzle(current.difficulty)
-                                },
+                            )
+
+                            AppRoute.SETTINGS -> SettingsScreen(
+                                settings = settings,
+                                onUpdateSettings = ::updateSettings,
+                                onBack = navigateBackFromSettings,
+                                appVersion = appVersion,
                             )
                         }
                     }
-
-                    AppRoute.STATS -> StatsScreen(
-                        history = history,
-                        onBack = { route = AppRoute.HOME },
-                        onShareSeed = ::sharePuzzle,
-                        onPlaySeedAgain = { canonical ->
-                            if (activeGame != null) {
-                                pendingReplaceAction = PendingStartAction.LoadSeed(canonical)
-                                route = AppRoute.HOME
-                            } else {
-                                startSeedPuzzle(canonical)
-                            }
-                        },
-                    )
-
-                    AppRoute.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        onUpdateSettings = ::updateSettings,
-                        onBack = ::navigateBackFromSettings,
-                    )
                 }
             }
         }

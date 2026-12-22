@@ -1,7 +1,10 @@
 package com.gridline.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -12,9 +15,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -31,8 +36,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +55,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -54,12 +65,100 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.gridline.app.engine.Difficulty
 import com.gridline.app.theme.GridlineMotion
 import com.gridline.app.theme.GridlineShapes
 import com.gridline.app.theme.GridlineSpacing
 import com.gridline.app.theme.GridlineTypographyTokens
 import com.gridline.app.theme.LocalGridlineColors
+
+val LocalHapticEnabled = staticCompositionLocalOf { true }
+
+@Composable
+fun rememberHapticTick(): () -> Unit {
+    val enabled by rememberUpdatedState(LocalHapticEnabled.current)
+    val haptic = LocalHapticFeedback.current
+    return remember(haptic) {
+        {
+            if (enabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
+}
+
+/**
+ * Crisp tactile press animation using graphicsLayer only (zero relayout on press).
+ */
+@Composable
+fun Modifier.tactilePress(
+    interactionSource: MutableInteractionSource,
+    enabled: Boolean = true,
+    pressedScale: Float = 0.97f,
+    pressedTranslationY: Dp = 0.dp,
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val active = pressed && enabled
+    val density = LocalDensity.current
+    val targetTy = remember(pressedTranslationY, density) {
+        with(density) { pressedTranslationY.toPx() }
+    }
+    val scale by animateFloatAsState(
+        targetValue = if (active) pressedScale else 1f,
+        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        label = "tactileScale",
+    )
+    val translationYPx by animateFloatAsState(
+        targetValue = if (active) targetTy else 0f,
+        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        label = "tactileTy",
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+        translationY = translationYPx
+    }
+}
+
+/**
+ * Shared dialog wrapper with consistent fast fade + scale (0.94f -> 1f) entry.
+ */
+@Composable
+fun GridlineDialog(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val ext = LocalGridlineColors.current
+    val progress = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        )
+    }
+
+    Dialog(onDismissRequest = onDismissRequest) {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val p = progress.value
+                    val scale = 0.94f + 0.06f * p
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = p
+                },
+            shape = GridlineShapes.xl,
+            color = ext.surfaceContainerLow,
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            content = content,
+        )
+    }
+}
 
 @Composable
 internal fun isDarkColorScheme(): Boolean =
@@ -337,18 +436,33 @@ fun TactilePrimaryButton(
 ) {
     val isDark = isDarkColorScheme()
     val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
     val faceColor = if (isDark) scheme.primaryContainer else scheme.primary
     val contentColor = if (isDark) scheme.onPrimaryContainer else scheme.onPrimary
     val lipColor = if (isDark) Color(0xFF103092) else Color(0xFF002476)
-    val lipHeight = if (pressed || !enabled) 0.dp else 2.dp
+    val lipPx = remember(density) { with(density) { 2.dp.toPx() } }
+    val faceTranslationY by animateFloatAsState(
+        targetValue = if (pressed || !enabled) lipPx else 0f,
+        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        label = "primaryBtnTy",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.985f else 1f,
+        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        label = "primaryBtnScale",
+    )
 
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .graphicsLayer {
+                alpha = if (enabled) 1f else 0.45f
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(GridlineShapes.lg)
             .background(if (enabled) lipColor else faceColor)
             .clickable(
@@ -362,7 +476,8 @@ fun TactilePrimaryButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = lipHeight)
+                .padding(bottom = 2.dp)
+                .graphicsLayer { translationY = faceTranslationY }
                 .heightIn(min = 46.dp)
                 .clip(GridlineShapes.lg)
                 .background(faceColor)
@@ -405,6 +520,7 @@ fun TactileSecondaryButton(
     Surface(
         modifier = modifier
             .heightIn(min = 48.dp)
+            .tactilePress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.975f)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .clip(GridlineShapes.lg)
             .clickable(
@@ -461,13 +577,24 @@ fun TouchIconButton(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     borderColor: Color? = null,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isTransparent = containerColor == Color.Transparent && borderColor == null
+    val indication = if (isTransparent) {
+        ripple(bounded = false, radius = 24.dp)
+    } else {
+        ripple()
+    }
+
     Box(
         modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .tactilePress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.92f)
             .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
-            .clip(GridlineShapes.md)
+            .then(if (isTransparent) Modifier else Modifier.clip(GridlineShapes.md))
             .clickable(
                 enabled = enabled,
+                interactionSource = interactionSource,
+                indication = indication,
                 role = Role.Button,
                 onClick = onClick,
             )
@@ -509,64 +636,89 @@ fun <T> PillSegmentedTabs(
     val ext = LocalGridlineColors.current
     val scheme = MaterialTheme.colorScheme
     val isDark = isDarkColorScheme()
+    val density = LocalDensity.current
+    val hapticTick = rememberHapticTick()
 
-    Row(
+    val selectedIndex = remember(options, selected) { options.indexOf(selected).coerceAtLeast(0) }
+    val animatedIndex by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "pillThumbSlide",
+    )
+    val thumbBg = if (isDark) scheme.primaryContainer else ext.surfaceContainerLowest
+    val selectedFg = if (isDark) scheme.onPrimaryContainer else scheme.primary
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .height(52.dp)
             .clip(GridlineShapes.full)
             .background(ext.surfaceContainer)
             .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        options.forEach { option ->
-            val isSelected = option == selected
-            val targetBg = when {
-                isSelected && isDark -> scheme.primaryContainer
-                isSelected -> ext.surfaceContainerLowest
-                else -> Color.Transparent
-            }
-            val targetFg = when {
-                isSelected && isDark -> scheme.onPrimaryContainer
-                isSelected -> scheme.primary
-                else -> scheme.onSurfaceVariant
-            }
-            val bg by animateColorAsState(
-                targetValue = targetBg,
-                animationSpec = tween(GridlineMotion.StateChangeMs, easing = FastOutSlowInEasing),
-                label = "pillTabBg",
-            )
-            val fg by animateColorAsState(
-                targetValue = targetFg,
-                animationSpec = tween(GridlineMotion.StateChangeMs, easing = FastOutSlowInEasing),
-                label = "pillTabFg",
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(GridlineShapes.full)
-                    .background(bg)
-                    .then(
-                        if (isSelected && !isDark) {
-                            Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.6f), GridlineShapes.full)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .semantics { this.selected = isSelected }
-                    .clickable(role = Role.Tab) { onSelect(option) }
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label(option),
-                    style = GridlineTypographyTokens.labelLg,
-                    color = fg,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
+        val count = options.size.coerceAtLeast(1)
+        val gap = 4.dp
+        val segmentWidth = (maxWidth - gap * (count - 1)) / count
+        val stepPx = with(density) { (segmentWidth + gap).toPx() }
+
+        // Single sliding pill thumb
+        Box(
+            modifier = Modifier
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .graphicsLayer { translationX = stepPx * animatedIndex }
+                .clip(GridlineShapes.full)
+                .background(thumbBg)
+                .then(
+                    if (!isDark) {
+                        Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.6f), GridlineShapes.full)
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val fg by animateColorAsState(
+                    targetValue = if (isSelected) selectedFg else scheme.onSurfaceVariant,
+                    animationSpec = tween(GridlineMotion.StateChangeMs, easing = FastOutSlowInEasing),
+                    label = "pillTabFg",
                 )
+                val interactionSource = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(GridlineShapes.full)
+                        .semantics { this.selected = isSelected }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Tab,
+                        ) {
+                            if (!isSelected) {
+                                hapticTick()
+                                onSelect(option)
+                            }
+                        }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label(option),
+                        style = GridlineTypographyTokens.labelLg,
+                        color = fg,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -582,6 +734,7 @@ fun GridlineSwitchRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = isDarkColorScheme()
+    val hapticTick = rememberHapticTick()
 
     Row(
         modifier = modifier
@@ -590,7 +743,10 @@ fun GridlineSwitchRow(
             .toggleable(
                 value = checked,
                 role = Role.Switch,
-                onValueChange = onCheckedChange,
+                onValueChange = { next ->
+                    hapticTick()
+                    onCheckedChange(next)
+                },
             )
             .padding(horizontal = GridlineSpacing.gutterLg, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(GridlineSpacing.gutterMd),

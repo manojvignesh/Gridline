@@ -2,6 +2,7 @@ package com.gridline.app.ui.game
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,14 +11,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -40,6 +44,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -56,6 +61,8 @@ import com.gridline.app.theme.GridlineTypographyTokens
 import com.gridline.app.theme.LocalGridlineColors
 import com.gridline.app.ui.components.GridlineIcons
 import com.gridline.app.ui.components.isDarkColorScheme
+import com.gridline.app.ui.components.rememberHapticTick
+import com.gridline.app.ui.components.tactilePress
 
 @Composable
 fun UtilityActionRow(
@@ -68,6 +75,7 @@ fun UtilityActionRow(
     onCheck: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val hapticTick = rememberHapticTick()
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -76,28 +84,40 @@ fun UtilityActionRow(
             icon = GridlineIcons.Undo,
             label = "Undo",
             enabled = canUndo,
-            onClick = onUndo,
+            onClick = {
+                hapticTick()
+                onUndo()
+            },
             modifier = Modifier.weight(1f),
         )
         UtilityActionButton(
             icon = GridlineIcons.Redo,
             label = "Redo",
             enabled = canRedo,
-            onClick = onRedo,
+            onClick = {
+                hapticTick()
+                onRedo()
+            },
             modifier = Modifier.weight(1f),
         )
         UtilityActionButton(
             icon = GridlineIcons.Erase,
             label = "Erase",
             enabled = true,
-            onClick = onErase,
+            onClick = {
+                hapticTick()
+                onErase()
+            },
             modifier = Modifier.weight(1f),
         )
         UtilityActionButton(
             icon = GridlineIcons.Hint,
             label = "Hint",
             enabled = true,
-            onClick = onHint,
+            onClick = {
+                hapticTick()
+                onHint()
+            },
             accentTint = MaterialTheme.colorScheme.tertiary,
             modifier = Modifier.weight(1f),
         )
@@ -105,7 +125,10 @@ fun UtilityActionRow(
             icon = GridlineIcons.CheckCircle,
             label = "Check",
             enabled = true,
-            onClick = onCheck,
+            onClick = {
+                hapticTick()
+                onCheck()
+            },
             accentTint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.weight(1f),
         )
@@ -124,16 +147,20 @@ private fun UtilityActionButton(
     val scheme = MaterialTheme.colorScheme
     val ext = LocalGridlineColors.current
     val tint = accentTint ?: scheme.onSurface
+    val interactionSource = remember { MutableInteractionSource() }
 
     Column(
         modifier = modifier
             .heightIn(min = 56.dp)
+            .tactilePress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.94f)
             .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
             .clip(GridlineShapes.md)
             .background(ext.surfaceContainerLow)
             .border(1.dp, scheme.outlineVariant.copy(alpha = 0.7f), GridlineShapes.md)
             .clickable(
                 enabled = enabled,
+                interactionSource = interactionSource,
+                indication = ripple(),
                 role = Role.Button,
                 onClick = onClick,
             )
@@ -168,89 +195,136 @@ fun InputModeToggle(
     val scheme = MaterialTheme.colorScheme
     val ext = LocalGridlineColors.current
     val isDark = isDarkColorScheme()
+    val density = LocalDensity.current
+    val hapticTick = rememberHapticTick()
 
-    Row(
+    val isCandidate = mode == InputMode.CANDIDATE
+    val targetIndex = if (isCandidate) 1f else 0f
+    val slideFraction by animateFloatAsState(
+        targetValue = targetIndex,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "modeThumbSlide",
+    )
+
+    val normalBg = if (isDark) scheme.primaryContainer else scheme.primary
+    val normalFg = if (isDark) scheme.onPrimaryContainer else scheme.onPrimary
+    val candidateBg = if (isDark) scheme.secondaryContainer else ext.surfaceContainerLowest
+    val candidateFg = if (isDark) scheme.onSecondaryContainer else scheme.primary
+
+    val thumbBg by animateColorAsState(
+        targetValue = if (isCandidate) candidateBg else normalBg,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "modeThumbBg",
+    )
+    val dashAlpha by animateFloatAsState(
+        targetValue = if (isCandidate) 1f else 0f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "modeDashAlpha",
+    )
+    val dashStroke = remember(density) {
+        val strokePx = with(density) { 1.25.dp.toPx() }
+        Stroke(
+            width = strokePx,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f),
+        )
+    }
+    val dashColor = scheme.primary
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .height(48.dp)
             .clip(GridlineShapes.full)
             .background(ext.surfaceContainer)
             .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        ModeSegment(
-            label = "Normal",
-            isSelected = mode == InputMode.NORMAL,
-            selectedBg = if (isDark) scheme.primaryContainer else scheme.primary,
-            selectedFg = if (isDark) scheme.onPrimaryContainer else scheme.onPrimary,
-            onClick = { onModeChange(InputMode.NORMAL) },
-            modifier = Modifier.weight(1f),
+        val gap = 4.dp
+        val segmentWidth = (maxWidth - gap) / 2f
+        val stepPx = with(density) { (segmentWidth + gap).toPx() }
+
+        // Single sliding pill thumb
+        Box(
+            modifier = Modifier
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .graphicsLayer { translationX = stepPx * slideFraction }
+                .clip(GridlineShapes.full)
+                .background(thumbBg)
+                .drawWithContent {
+                    drawContent()
+                    if (dashAlpha > 0.01f) {
+                        val inset = dashStroke.width / 2f
+                        drawRoundRect(
+                            color = dashColor.copy(alpha = dashAlpha),
+                            topLeft = Offset(inset, inset),
+                            size = Size(size.width - dashStroke.width, size.height - dashStroke.width),
+                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                            style = dashStroke,
+                        )
+                    }
+                },
         )
-        ModeSegment(
-            label = "Candidate",
-            isSelected = mode == InputMode.CANDIDATE,
-            selectedBg = if (isDark) scheme.secondaryContainer else ext.surfaceContainerLowest,
-            selectedFg = if (isDark) scheme.onSecondaryContainer else scheme.primary,
-            showDashedBorderWhenSelected = true,
-            onClick = { onModeChange(InputMode.CANDIDATE) },
-            modifier = Modifier.weight(1f),
-        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ModeSegmentLabel(
+                label = "Normal",
+                isSelected = !isCandidate,
+                selectedFg = normalFg,
+                onClick = {
+                    if (mode != InputMode.NORMAL) {
+                        hapticTick()
+                        onModeChange(InputMode.NORMAL)
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+            ModeSegmentLabel(
+                label = "Candidate",
+                isSelected = isCandidate,
+                selectedFg = candidateFg,
+                onClick = {
+                    if (mode != InputMode.CANDIDATE) {
+                        hapticTick()
+                        onModeChange(InputMode.CANDIDATE)
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
     }
 }
 
 @Composable
-private fun ModeSegment(
+private fun ModeSegmentLabel(
     label: String,
     isSelected: Boolean,
-    selectedBg: Color,
     selectedFg: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showDashedBorderWhenSelected: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        targetValue = if (isSelected) selectedBg else Color.Transparent,
-        animationSpec = tween(GridlineMotion.StateChangeMs, easing = FastOutSlowInEasing),
-        label = "modeSegmentBg",
-    )
     val fg by animateColorAsState(
         targetValue = if (isSelected) selectedFg else scheme.onSurfaceVariant,
         animationSpec = tween(GridlineMotion.StateChangeMs, easing = FastOutSlowInEasing),
         label = "modeSegmentFg",
     )
-    val dashColor = scheme.primary
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
-            .heightIn(min = 40.dp)
             .clip(GridlineShapes.full)
-            .background(bg)
-            .then(
-                if (isSelected && showDashedBorderWhenSelected) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        val strokePx = 1.25.dp.toPx()
-                        val inset = strokePx / 2f
-                        drawRoundRect(
-                            color = dashColor,
-                            topLeft = Offset(inset, inset),
-                            size = Size(size.width - strokePx, size.height - strokePx),
-                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
-                            style = Stroke(
-                                width = strokePx,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f),
-                            ),
-                        )
-                    }
-                } else {
-                    Modifier
-                },
-            )
             .semantics { selected = isSelected }
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -270,6 +344,15 @@ fun SudokuKeypad(
     onDigitClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val density = LocalDensity.current
+    val dashStroke = remember(density) {
+        val strokePx = with(density) { 1.4.dp.toPx() }
+        Stroke(
+            width = strokePx,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+        )
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(GridlineSpacing.gutterSm),
@@ -283,6 +366,7 @@ fun SudokuKeypad(
                     digit = digit,
                     mode = mode,
                     isCompleted = digit in completedDigits,
+                    dashStroke = dashStroke,
                     onClick = { onDigitClick(digit) },
                     modifier = Modifier.weight(1f),
                 )
@@ -299,6 +383,7 @@ fun SudokuKeypad(
                     digit = digit,
                     mode = mode,
                     isCompleted = digit in completedDigits,
+                    dashStroke = dashStroke,
                     onClick = { onDigitClick(digit) },
                     modifier = Modifier.weight(1f),
                 )
@@ -313,12 +398,14 @@ private fun KeypadKey(
     digit: Int,
     mode: InputMode,
     isCompleted: Boolean,
+    dashStroke: Stroke,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val ext = LocalGridlineColors.current
     val isDark = isDarkColorScheme()
+    val density = LocalDensity.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
@@ -343,7 +430,24 @@ private fun KeypadKey(
         label = "keyFg",
     )
 
-    val lipHeight = if (!isCandidate && !pressed) 2.dp else 0.dp
+    val lipPx = remember(density) { with(density) { 2.dp.toPx() } }
+    val candidatePressTyPx = remember(density) { with(density) { 1.dp.toPx() } }
+    val faceTranslationY by animateFloatAsState(
+        targetValue = when {
+            !isCandidate && pressed -> lipPx
+            isCandidate && pressed -> candidatePressTyPx
+            else -> 0f
+        },
+        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        label = "keyTy",
+    )
+    val keyScale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        label = "keyScale",
+    )
+
+    val radiusPx = remember(density) { with(density) { 14.dp.toPx() } }
     val digitStyle = if (isCandidate) {
         GridlineTypographyTokens.monoMd.copy(
             fontSize = 18.sp,
@@ -358,10 +462,15 @@ private fun KeypadKey(
         )
     }
 
+    // Fixed 54.dp outer height prevents any jump when switching Normal <-> Candidate.
     Box(
         modifier = modifier
-            .heightIn(min = 52.dp)
-            .graphicsLayer { alpha = if (isCompleted) 0.6f else 1f }
+            .height(54.dp)
+            .graphicsLayer {
+                alpha = if (isCompleted) 0.6f else 1f
+                scaleX = keyScale
+                scaleY = keyScale
+            }
             .clip(GridlineShapes.lg)
             .background(if (!isCandidate) lipColor else Color.Transparent)
             .clickable(
@@ -371,35 +480,32 @@ private fun KeypadKey(
                 onClick = onClick,
             )
             .semantics {
-                contentDescription = buildString {
-                    append(if (isCandidate) "Candidate $digit" else "Enter $digit")
-                    if (isCompleted) append(", all placed")
+                contentDescription = if (isCandidate) {
+                    if (isCompleted) "Candidate $digit, all placed" else "Candidate $digit"
+                } else {
+                    if (isCompleted) "Enter $digit, all placed" else "Enter $digit"
                 }
             },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = lipHeight)
-                .heightIn(min = 50.dp)
+                .fillMaxHeight()
+                .padding(bottom = 2.dp)
+                .graphicsLayer { translationY = faceTranslationY }
                 .clip(GridlineShapes.lg)
                 .background(bg)
                 .then(
                     if (isCandidate) {
                         Modifier.drawWithContent {
                             drawContent()
-                            val strokePx = 1.4.dp.toPx()
-                            val inset = strokePx / 2f
-                            val radiusPx = 14.dp.toPx()
+                            val inset = dashStroke.width / 2f
                             drawRoundRect(
                                 color = dashColor,
                                 topLeft = Offset(inset, inset),
-                                size = Size(size.width - strokePx, size.height - strokePx),
+                                size = Size(size.width - dashStroke.width, size.height - dashStroke.width),
                                 cornerRadius = CornerRadius(radiusPx, radiusPx),
-                                style = Stroke(
-                                    width = strokePx,
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
-                                ),
+                                style = dashStroke,
                             )
                         }
                     } else {
@@ -430,6 +536,8 @@ fun AutoCandidatesCheckbox(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val hapticTick = rememberHapticTick()
+    val interactionSource = remember { MutableInteractionSource() }
 
     Row(
         modifier = modifier
@@ -438,8 +546,13 @@ fun AutoCandidatesCheckbox(
             .clip(GridlineShapes.md)
             .toggleable(
                 value = checked,
+                interactionSource = interactionSource,
+                indication = ripple(),
                 role = Role.Checkbox,
-                onValueChange = onCheckedChange,
+                onValueChange = { next ->
+                    hapticTick()
+                    onCheckedChange(next)
+                },
             )
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

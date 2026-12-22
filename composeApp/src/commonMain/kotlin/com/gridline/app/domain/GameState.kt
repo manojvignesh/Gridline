@@ -1,8 +1,10 @@
 package com.gridline.app.domain
 
+import androidx.compose.runtime.Immutable
 import com.gridline.app.engine.BoardGeometry
 import com.gridline.app.engine.Difficulty
 
+@Immutable
 sealed interface GameBanner {
     val message: String
 
@@ -16,6 +18,7 @@ sealed interface GameBanner {
     }
 }
 
+@Immutable
 data class UndoDelta(
     val cellIndex: Int,
     val prevValue: Int,
@@ -28,11 +31,13 @@ data class UndoDelta(
     val nextError: Boolean,
 )
 
+@Immutable
 data class CompletionSummary(
     val record: CompletedPuzzle,
     val isPersonalBest: Boolean,
 )
 
+@Immutable
 data class GameUiState(
     val seed: String,
     val difficulty: Difficulty,
@@ -134,4 +139,94 @@ data class GameUiState(
         autoCandidates = autoCandidates,
         autoCandidateExcluded = autoCandidateExcluded,
     )
+
+    fun persistenceContentKey(): ActiveGamePersistenceKey = ActiveGamePersistenceKey(
+        seed = seed,
+        userEntries = userEntries,
+        candidates = candidates,
+        errorFlags = errorFlags,
+        hintsUsed = hintsUsed,
+        mistakesCount = mistakesCount,
+        inputMode = inputMode,
+        hintCellIndex = hintCellIndex,
+        autoCandidates = autoCandidates,
+        autoCandidateExcluded = autoCandidateExcluded,
+        manualPaused = manualPaused,
+    )
+}
+
+/**
+ * Subset of [GameUiState] representing durable board changes worth persisting
+ * (intentionally excludes high-frequency fields like `selectedIndex` and `elapsedSeconds`).
+ */
+data class ActiveGamePersistenceKey(
+    val seed: String,
+    val userEntries: List<Int>,
+    val candidates: List<Int>,
+    val errorFlags: List<Boolean>,
+    val hintsUsed: Int,
+    val mistakesCount: Int,
+    val inputMode: InputMode,
+    val hintCellIndex: Int?,
+    val autoCandidates: Boolean,
+    val autoCandidateExcluded: List<Int>,
+    val manualPaused: Boolean,
+)
+
+/**
+ * Pure precomputed board arrays so rendering never rescans peers 81x per tap/tick.
+ */
+object BoardDerivation {
+    fun effectiveValues(givens: List<Int>, userEntries: List<Int>): IntArray =
+        IntArray(BoardGeometry.CELL_COUNT) { idx ->
+            val g = givens[idx]
+            if (g != 0) g else userEntries[idx]
+        }
+
+    fun effectiveCandidates(
+        givens: List<Int>,
+        userEntries: List<Int>,
+        candidates: List<Int>,
+        autoCandidates: Boolean,
+        autoCandidateExcluded: List<Int>,
+        effectiveValues: IntArray = effectiveValues(givens, userEntries),
+    ): IntArray = IntArray(BoardGeometry.CELL_COUNT) { idx ->
+        if (givens[idx] != 0 || userEntries[idx] != 0) {
+            0
+        } else if (!autoCandidates) {
+            candidates[idx]
+        } else {
+            var blocked = 0
+            val peers = BoardGeometry.PEERS[idx]
+            for (i in peers.indices) {
+                val v = effectiveValues[peers[i]]
+                if (v in 1..9) blocked = blocked or BoardGeometry.digitBit(v)
+            }
+            val legal = BoardGeometry.ALL_DIGITS_MASK and blocked.inv()
+            legal and autoCandidateExcluded[idx].inv()
+        }
+    }
+
+    fun filledCellsCount(effectiveValues: IntArray): Int {
+        var count = 0
+        for (i in effectiveValues.indices) {
+            if (effectiveValues[i] != 0) count++
+        }
+        return count
+    }
+
+    fun completedDigits(effectiveValues: IntArray): Set<Int> {
+        val counts = IntArray(10)
+        for (i in effectiveValues.indices) {
+            val v = effectiveValues[i]
+            if (v in 1..9) counts[v]++
+        }
+        val result = mutableSetOf<Int>()
+        for (digit in 1..9) {
+            if (counts[digit] == BoardGeometry.SIZE) {
+                result.add(digit)
+            }
+        }
+        return result
+    }
 }

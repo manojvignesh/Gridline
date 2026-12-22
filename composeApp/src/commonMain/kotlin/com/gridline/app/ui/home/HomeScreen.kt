@@ -1,8 +1,13 @@
 package com.gridline.app.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,7 +47,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.gridline.app.domain.ActiveGame
 import com.gridline.app.domain.CompletedPuzzle
 import com.gridline.app.domain.StatsCalculator
@@ -53,11 +58,13 @@ import com.gridline.app.theme.GridlineSpacing
 import com.gridline.app.theme.GridlineTypographyTokens
 import com.gridline.app.theme.LocalGridlineColors
 import com.gridline.app.ui.components.DifficultyBadge
+import com.gridline.app.ui.components.GridlineDialog
 import com.gridline.app.ui.components.GridlineIcons
 import com.gridline.app.ui.components.GridlineLogoMark
 import com.gridline.app.ui.components.TactilePrimaryButton
 import com.gridline.app.ui.components.TactileSecondaryButton
 import com.gridline.app.ui.components.TouchIconButton
+import com.gridline.app.ui.components.tactilePress
 import com.gridline.app.ui.game.formatElapsed
 
 sealed interface PendingStartAction {
@@ -240,28 +247,36 @@ fun HomeScreen(
             )
         }
 
-        if (isGenerating) {
-            Spacer(modifier = Modifier.height(GridlineSpacing.gutterMd))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+        // Reserved spinner space so generating a puzzle never shifts navigation cards down.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(GridlineSpacing.section),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isGenerating,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = scheme.primary,
-                )
-                Spacer(modifier = Modifier.width(GridlineSpacing.gutterSm))
-                Text(
-                    text = "Generating puzzle...",
-                    style = GridlineTypographyTokens.bodyMd,
-                    color = scheme.onSurfaceVariant,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = scheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(GridlineSpacing.gutterSm))
+                    Text(
+                        text = "Generating puzzle...",
+                        style = GridlineTypographyTokens.bodyMd,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(GridlineSpacing.section))
 
         // Bottom navigation cards
         Column(verticalArrangement = Arrangement.spacedBy(GridlineSpacing.gutterMd)) {
@@ -310,6 +325,7 @@ private fun DifficultyCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val ext = LocalGridlineColors.current
+    val interactionSource = remember { MutableInteractionSource() }
     val accentColor = when (difficulty) {
         Difficulty.EASY -> ext.success
         Difficulty.MEDIUM -> scheme.tertiary
@@ -319,8 +335,15 @@ private fun DifficultyCard(
     Surface(
         modifier = modifier
             .heightIn(min = 96.dp)
+            .tactilePress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.96f)
             .clip(GridlineShapes.xl)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = ripple(),
+                role = Role.Button,
+                onClick = onClick,
+            ),
         shape = GridlineShapes.xl,
         color = ext.surfaceContainerLow,
         border = BorderStroke(1.dp, scheme.outlineVariant),
@@ -365,12 +388,19 @@ private fun HomeNavCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val ext = LocalGridlineColors.current
+    val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .tactilePress(interactionSource = interactionSource, pressedScale = 0.98f)
             .clip(GridlineShapes.xl)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                role = Role.Button,
+                onClick = onClick,
+            ),
         shape = GridlineShapes.xl,
         color = ext.surfaceContainerLow,
         border = BorderStroke(1.dp, scheme.outlineVariant),
@@ -455,14 +485,8 @@ private fun EnterSeedDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = GridlineShapes.xl,
-            color = ext.surfaceContainerLow,
-            border = BorderStroke(1.dp, scheme.outlineVariant),
-        ) {
-            Column(modifier = Modifier.padding(GridlineSpacing.gutterXl)) {
+    GridlineDialog(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.padding(GridlineSpacing.gutterXl)) {
                 Text(
                     text = "Enter Seed",
                     style = GridlineTypographyTokens.headlineMd,
@@ -541,7 +565,6 @@ private fun EnterSeedDialog(
                         modifier = Modifier.weight(1f),
                     )
                 }
-            }
         }
     }
 }
@@ -553,16 +576,9 @@ private fun ReplaceActiveGameDialog(
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val ext = LocalGridlineColors.current
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = GridlineShapes.xl,
-            color = ext.surfaceContainerLow,
-            border = BorderStroke(1.dp, scheme.outlineVariant),
-        ) {
-            Column(modifier = Modifier.padding(GridlineSpacing.gutterXl)) {
+    GridlineDialog(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.padding(GridlineSpacing.gutterXl)) {
                 Text(
                     text = "Replace active game?",
                     style = GridlineTypographyTokens.headlineMd,
@@ -590,7 +606,6 @@ private fun ReplaceActiveGameDialog(
                         modifier = Modifier.weight(1f),
                     )
                 }
-            }
         }
     }
 }

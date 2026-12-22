@@ -1,5 +1,6 @@
 package com.gridline.app.domain
 
+import androidx.compose.runtime.Immutable
 import com.gridline.app.engine.Difficulty
 import kotlinx.serialization.Serializable
 
@@ -32,6 +33,7 @@ enum class AppRoute {
     SETTINGS,
 }
 
+@Immutable
 @Serializable
 data class Settings(
     val highlightRow: Boolean = true,
@@ -44,6 +46,7 @@ data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
 )
 
+@Immutable
 @Serializable
 data class ActiveGame(
     val seed: String,
@@ -62,6 +65,7 @@ data class ActiveGame(
     val autoCandidateExcluded: List<Int> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class CompletedPuzzle(
     val id: String,
@@ -74,6 +78,7 @@ data class CompletedPuzzle(
     val isReplay: Boolean,
 )
 
+@Immutable
 @Serializable
 data class DifficultyStats(
     val completedCount: Int,

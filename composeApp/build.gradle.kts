@@ -44,6 +44,13 @@ compose.resources {
     generateResClass = auto
 }
 
+val appVersionCode = providers.gradleProperty("gridline.versionCode").orNull?.toInt() ?: 1
+val appVersionName = providers.gradleProperty("gridline.versionName").orNull ?: "0.1.0"
+
+base {
+    archivesName.set("Gridline-v$appVersionName")
+}
+
 android {
     namespace = "com.gridline.app"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -52,8 +59,8 @@ android {
         applicationId = "com.gridline.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     packaging {
@@ -64,7 +71,12 @@ android {
 
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 

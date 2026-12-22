@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.gridline.app.domain.Settings
 import com.gridline.app.domain.ThemeMode
@@ -36,6 +37,7 @@ fun SettingsScreen(
     onUpdateSettings: (Settings) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    appVersion: String = "0.1.0",
 ) {
     val scheme = MaterialTheme.colorScheme
 
@@ -163,7 +165,17 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(GridlineSpacing.section))
+        Spacer(modifier = Modifier.height(GridlineSpacing.gutterXl))
+
+        Text(
+            text = "Gridline · v$appVersion",
+            style = GridlineTypographyTokens.labelMd,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = GridlineSpacing.section),
+        )
     }
 }
 

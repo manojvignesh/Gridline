@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.toArgb
 import com.gridline.app.platform.PlatformSharer
 import com.gridline.app.platform.PlatformSoundPlayer
 import com.gridline.app.platform.PlatformStorage
+import kotlinx.coroutines.Dispatchers
 
 class MainActivity : ComponentActivity() {
     private lateinit var storage: PlatformStorage
@@ -42,12 +43,20 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
 
+        val appVersion = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0"
+        } catch (_: Exception) {
+            "0.1.0"
+        }
+
         setContent {
             GridlineApp(
                 storage = storage,
                 sharer = sharer,
                 soundPlayer = soundPlayer,
                 currentTimeEpochMs = System::currentTimeMillis,
+                ioDispatcher = Dispatchers.IO,
+                appVersion = appVersion,
                 onRegisterBackgroundHook = { hook -> onBackgroundHook = hook },
                 onRegisterBackHandler = { handler -> backHandlerHook = handler },
                 onDarkThemeChanged = { dark ->
