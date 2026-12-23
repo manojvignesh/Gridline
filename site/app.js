@@ -2,32 +2,55 @@
   'use strict';
 
   const THEME_STORAGE_KEY = 'gridline-theme';
+  const OPTIONS_STORAGE_KEY = 'gridline-demo-options-v1';
+  const STATE_STORAGE_KEY = 'gridline-demo-state-v1';
   const FALLBACK_VERSION = 'v0.2.1';
   const RELEASES_API = 'https://api.github.com/repos/manojvignesh/Gridline/releases/latest';
+  const MAX_HISTORY = 100;
 
-  // Frozen v1 golden puzzle H-7K2M9Q (verified by PuzzleGeneratorTest.kt)
-  const GOLDEN_GIVENS =
-    '010800005700000403000003020000018090090206010080950000060300000209000008500001040';
-  const GOLDEN_SOLUTION =
-    '913824675752169483846573921327418596495236817681957234164382759239745168578691342';
-
-  // Frozen v1 golden seeds for the deterministic sharing card
+  // Frozen v1 golden seeds (exact strings copied verbatim from PuzzleGeneratorTest.kt)
   const GOLDEN_SEEDS = {
     easy: {
+      key: 'easy',
       label: 'Easy',
       seed: 'E-4M9K2P',
       meta: '36 Givens · Singles',
+      givens:
+        '000500100900701002126040807602004008040208060700600204304090621200106003001003000',
+      solution:
+        '437582196985761342126349857612974538543218769798635214354897621279156483861423975',
     },
     medium: {
+      key: 'medium',
       label: 'Medium',
       seed: 'M-8Q3X7T',
       meta: '30 Givens · Hidden Pair',
+      givens:
+        '700005840508400000000000029230806015000000000950207068370000000000008604085900007',
+      solution:
+        '719625843528439176463781529237896415846153792951247368374562981192378654685914237',
     },
     hard: {
+      key: 'hard',
       label: 'Hard',
       seed: 'H-7K2M9Q',
       meta: '26 Givens · Hidden Triple',
+      givens:
+        '010800005700000403000003020000018090090206010080950000060300000209000008500001040',
+      solution:
+        '913824675752169483846573921327418596495236817681957234164382759239745168578691342',
     },
+  };
+
+  const DEFAULT_OPTIONS = {
+    highlightRow: true,
+    highlightCol: true,
+    highlightBox: true,
+    highlightIdentical: true,
+    autoCheckMistakes: true,
+    autoCandidates: false,
+    showRemainingCount: true,
+    soundOnComplete: true,
   };
 
   function parseGrid(str) {
@@ -42,56 +65,297 @@
     return rows;
   }
 
-  const givens = parseGrid(GOLDEN_GIVENS);
-  const solution = parseGrid(GOLDEN_SOLUTION);
+  const PARSED_PUZZLES = {
+    easy: {
+      givens: parseGrid(GOLDEN_SEEDS.easy.givens),
+      solution: parseGrid(GOLDEN_SEEDS.easy.solution),
+    },
+    medium: {
+      givens: parseGrid(GOLDEN_SEEDS.medium.givens),
+      solution: parseGrid(GOLDEN_SEEDS.medium.solution),
+    },
+    hard: {
+      givens: parseGrid(GOLDEN_SEEDS.hard.givens),
+      solution: parseGrid(GOLDEN_SEEDS.hard.solution),
+    },
+  };
 
-  // Curated opening state on H-7K2M9Q: valid Normal entries + 1 natural conflict
-  function createInitialEntries() {
-    const board = Array.from({ length: 9 }, () => Array(9).fill(0));
-    const seededNormals = [
-      [0, 2, 3], [0, 4, 2],
-      [1, 2, 2],
-      [2, 0, 8], [2, 2, 6],
-      [4, 0, 4], [4, 4, 3],
-      [4, 6, 9], // intentional duplicate with given 9 at [4,1] to showcase conflict dot
-      [5, 0, 6], [5, 2, 1],
-      [6, 2, 4], [6, 6, 7],
-      [7, 1, 3], [7, 6, 1],
-      [8, 2, 8],
-    ];
-    for (const [r, c, v] of seededNormals) {
-      if (givens[r][c] === 0) board[r][c] = v;
-    }
-    return board;
+  function emptyBoard() {
+    return Array.from({ length: 9 }, () => Array(9).fill(0));
   }
 
-  function createInitialCandidates() {
+  function cloneBoard(b) {
+    return b.map((row) => row.slice());
+  }
+
+  function cloneMapOfArrays(obj) {
+    const out = {};
+    for (const [k, v] of Object.entries(obj || {})) {
+      if (Array.isArray(v) && v.length > 0) out[k] = v.slice();
+    }
+    return out;
+  }
+
+  function firstEmptyCell(givens) {
+    for (let r = 0; r < 9; r++) {
+      for (let c = 0; c < 9; c++) {
+        if (givens[r][c] === 0) return { r, c };
+      }
+    }
+    return { r: 0, c: 0 };
+  }
+
+  function createInitialPuzzleState(tierKey) {
+    const { givens } = PARSED_PUZZLES[tierKey] || PARSED_PUZZLES.hard;
+    if (tierKey === 'hard') {
+      const userEntries = emptyBoard();
+      // Curated opening state on H-7K2M9Q: valid Normal entries + 1 natural conflict
+      const seededNormals = [
+        [0, 2, 3], [0, 4, 2],
+        [1, 2, 2],
+        [2, 0, 8], [2, 2, 6],
+        [4, 0, 4], [4, 4, 3],
+        [4, 6, 9], // intentional duplicate with Given 9 at [4,1] to showcase conflict dot
+        [5, 0, 6], [5, 2, 1],
+        [6, 2, 4], [6, 6, 7],
+        [7, 1, 3], [7, 6, 1],
+        [8, 2, 8],
+      ];
+      for (const [r, c, v] of seededNormals) {
+        if (givens[r][c] === 0) userEntries[r][c] = v;
+      }
+      return {
+        userEntries,
+        candidates: {
+          '0,6': [6, 7, 9],
+          '0,7': [6, 7],
+          '3,3': [4, 7],
+          '3,6': [5, 6],
+          '4,8': [7],
+        },
+        autoCandidateExcluded: {},
+        manualErrorCells: [],
+        selected: { r: 3, c: 6 },
+        hintCell: { r: 3, c: 3 },
+        elapsedSeconds: 0,
+        paused: false,
+        solved: false,
+        undoStack: [],
+        redoStack: [],
+      };
+    }
     return {
-      '0,6': [6, 7, 9],
-      '0,7': [6, 7],
-      '3,3': [4, 7],
-      '3,6': [5, 6],
-      '4,8': [7],
+      userEntries: emptyBoard(),
+      candidates: {},
+      autoCandidateExcluded: {},
+      manualErrorCells: [],
+      selected: firstEmptyCell(givens),
+      hintCell: null,
+      elapsedSeconds: 0,
+      paused: false,
+      solved: false,
+      undoStack: [],
+      redoStack: [],
     };
   }
 
-  let userEntries = createInitialEntries();
-  let candidates = createInitialCandidates();
-  let demoMode = 'normal';
-  let selected = { r: 3, c: 6 };
-  let hintCell = { r: 3, c: 3 };
-  let activeSeedKey = 'hard';
-  let solved = false;
+  // -------------------------------------------------------------------------
+  // Safe Storage Helpers
+  // -------------------------------------------------------------------------
 
+  function loadOptions() {
+    try {
+      const raw = localStorage.getItem(OPTIONS_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_OPTIONS };
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_OPTIONS };
+      const next = { ...DEFAULT_OPTIONS };
+      for (const k of Object.keys(DEFAULT_OPTIONS)) {
+        if (typeof parsed[k] === 'boolean') next[k] = parsed[k];
+      }
+      return next;
+    } catch (_) {
+      return { ...DEFAULT_OPTIONS };
+    }
+  }
+
+  function saveOptions() {
+    try {
+      localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify(options));
+    } catch (_) {
+      // Ignore storage errors in private browsing
+    }
+  }
+
+  function isValidBoard(b) {
+    if (!Array.isArray(b) || b.length !== 9) return false;
+    return b.every(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === 9 &&
+        row.every((v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 9)
+    );
+  }
+
+  function sanitizeCellCoord(coord, fallback) {
+    if (
+      coord &&
+      typeof coord.r === 'number' &&
+      typeof coord.c === 'number' &&
+      coord.r >= 0 &&
+      coord.r < 9 &&
+      coord.c >= 0 &&
+      coord.c < 9
+    ) {
+      return { r: coord.r, c: coord.c };
+    }
+    return fallback;
+  }
+
+  function sanitizeCandidateMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [k, arr] of Object.entries(raw)) {
+      if (!/^[0-8],[0-8]$/.test(k) || !Array.isArray(arr)) continue;
+      const clean = Array.from(
+        new Set(arr.filter((v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 9))
+      ).sort((a, b) => a - b);
+      if (clean.length > 0) out[k] = clean;
+    }
+    return out;
+  }
+
+  function loadPersistedState() {
+    const states = {
+      easy: createInitialPuzzleState('easy'),
+      medium: createInitialPuzzleState('medium'),
+      hard: createInitialPuzzleState('hard'),
+    };
+    let activeTier = 'hard';
+    try {
+      const raw = localStorage.getItem(STATE_STORAGE_KEY);
+      if (!raw) return { activeTier, states };
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return { activeTier, states };
+      if (parsed.activeTier && PARSED_PUZZLES[parsed.activeTier]) {
+        activeTier = parsed.activeTier;
+      }
+      if (parsed.states && typeof parsed.states === 'object') {
+        for (const tierKey of ['easy', 'medium', 'hard']) {
+          const s = parsed.states[tierKey];
+          if (!s || typeof s !== 'object') continue;
+          const base = states[tierKey];
+          if (isValidBoard(s.userEntries)) {
+            base.userEntries = cloneBoard(s.userEntries);
+          }
+          base.candidates = sanitizeCandidateMap(s.candidates);
+          base.autoCandidateExcluded = sanitizeCandidateMap(s.autoCandidateExcluded);
+          base.manualErrorCells = Array.isArray(s.manualErrorCells)
+            ? Array.from(new Set(s.manualErrorCells.filter((k) => typeof k === 'string' && /^[0-8],[0-8]$/.test(k))))
+            : [];
+          base.selected = sanitizeCellCoord(s.selected, base.selected);
+          base.hintCell = s.hintCell ? sanitizeCellCoord(s.hintCell, null) : null;
+          base.elapsedSeconds =
+            typeof s.elapsedSeconds === 'number' && Number.isFinite(s.elapsedSeconds) && s.elapsedSeconds >= 0
+              ? Math.floor(s.elapsedSeconds)
+              : 0;
+          base.paused = Boolean(s.paused);
+          base.solved = isPuzzleSolved(tierKey, base.userEntries);
+        }
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+    return { activeTier, states };
+  }
+
+  function saveState() {
+    try {
+      const serialized = {};
+      for (const tierKey of ['easy', 'medium', 'hard']) {
+        const s = puzzleStates[tierKey];
+        serialized[tierKey] = {
+          userEntries: s.userEntries,
+          candidates: s.candidates,
+          autoCandidateExcluded: s.autoCandidateExcluded,
+          manualErrorCells: s.manualErrorCells,
+          selected: s.selected,
+          hintCell: s.hintCell,
+          elapsedSeconds: s.elapsedSeconds,
+          paused: s.paused,
+        };
+      }
+      localStorage.setItem(
+        STATE_STORAGE_KEY,
+        JSON.stringify({ activeTier: activeDemoTier, states: serialized })
+      );
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
+
+  function isPuzzleSolved(tierKey, userEntries) {
+    const { givens, solution } = PARSED_PUZZLES[tierKey];
+    for (let r = 0; r < 9; r++) {
+      for (let c = 0; c < 9; c++) {
+        const val = givens[r][c] || userEntries[r][c] || 0;
+        if (val !== solution[r][c]) return false;
+      }
+    }
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Application State
+  // -------------------------------------------------------------------------
+
+  const options = loadOptions();
+  const initialLoaded = loadPersistedState();
+  let activeDemoTier = initialLoaded.activeTier;
+  const puzzleStates = initialLoaded.states;
+  let demoMode = 'normal';
+  let activeSeedCardKey = 'hard';
+  let toastTimer = null;
+  let tickInterval = null;
+
+  function currentPuzzle() {
+    return PARSED_PUZZLES[activeDemoTier];
+  }
+
+  function currentState() {
+    return puzzleStates[activeDemoTier];
+  }
+
+  // DOM References
   const gridEl = document.getElementById('demo-sudoku-grid');
   const keypadEl = document.getElementById('demo-keypad');
+  const seedLabelEl = document.getElementById('demo-seed-label');
+  const timerEl = document.getElementById('demo-timer');
+  const demoTierTabs = document.querySelectorAll('[data-demo-tier]');
+  const pauseBtn = document.getElementById('demo-pause-btn');
+  const iconPause = document.getElementById('demo-icon-pause');
+  const iconPlay = document.getElementById('demo-icon-play');
+  const pauseOverlay = document.getElementById('demo-pause-overlay');
+  const resumeBtn = document.getElementById('demo-resume-btn');
+  const optionsBtn = document.getElementById('demo-options-btn');
+  const optionsPopover = document.getElementById('demo-options-popover');
+  const optionSwitches = document.querySelectorAll('.option-switch[data-option]');
+  const undoBtn = document.getElementById('demo-undo-btn');
+  const redoBtn = document.getElementById('demo-redo-btn');
+  const eraseBtn = document.getElementById('demo-erase-btn');
+  const hintBtn = document.getElementById('demo-hint-btn');
+  const checkBtn = document.getElementById('demo-check-btn');
+  const checkPopover = document.getElementById('demo-check-popover');
+  const checkMenuItems = document.querySelectorAll('[data-check-scope]');
+  const resetBtn = document.getElementById('demo-reset-btn');
   const normalBtn = document.getElementById('demo-mode-normal');
   const candBtn = document.getElementById('demo-mode-candidate');
-  const hintBtn = document.getElementById('demo-hint-btn');
-  const eraseBtn = document.getElementById('demo-erase-btn');
-  const resetBtn = document.getElementById('demo-reset-btn');
+  const toastEl = document.getElementById('demo-toast');
   const completeBanner = document.getElementById('demo-complete');
+  const completeText = document.getElementById('demo-complete-text');
   const liveStatus = document.getElementById('demo-live-status');
+  const demoFrame = document.getElementById('demo-device-frame');
+
   const themeToggleBtn = document.getElementById('theme-toggle-btn');
   const themeToggleLabel = document.getElementById('theme-toggle-label');
   const themeIconMoon = document.getElementById('theme-icon-moon');
@@ -100,6 +364,18 @@
 
   function announce(msg) {
     if (liveStatus) liveStatus.textContent = msg;
+  }
+
+  function showToast(msg, tone) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.className = 'demo-toast' + (tone ? ` is-${tone}` : '');
+    toastEl.hidden = false;
+    announce(msg);
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.hidden = true;
+    }, 2800);
   }
 
   // -------------------------------------------------------------------------
@@ -128,7 +404,7 @@
     try {
       localStorage.setItem(THEME_STORAGE_KEY, dark ? 'dark' : 'light');
     } catch (_) {
-      // Ignore storage errors in private browsing
+      // Ignore storage errors
     }
     syncThemeUI();
   }
@@ -139,44 +415,164 @@
   syncThemeUI();
 
   // -------------------------------------------------------------------------
-  // Sudoku Logic & Rendering
+  // Calm Completion Chime (Web Audio API soft major-third harmonic)
+  // -------------------------------------------------------------------------
+
+  function playCompletionChime() {
+    if (!options.soundOnComplete) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+
+      const notes = [
+        { freq: 523.25, start: 0, dur: 0.7 },    // C5
+        { freq: 659.25, start: 0.14, dur: 0.85 }, // E5 (major third)
+      ];
+
+      for (const note of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(note.freq, now + note.start);
+
+        gain.gain.setValueAtTime(0.0001, now + note.start);
+        gain.gain.exponentialRampToValueAtTime(0.09, now + note.start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + note.start + note.dur);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + note.start);
+        osc.stop(now + note.start + note.dur + 0.02);
+      }
+
+      setTimeout(() => {
+        if (typeof ctx.close === 'function') ctx.close().catch(() => {});
+      }, 1500);
+    } catch (_) {
+      // Ignore audio errors when blocked or unsupported
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Timer
+  // -------------------------------------------------------------------------
+
+  function formatTime(totalSeconds) {
+    const m = Math.floor(totalSeconds / 60);
+    const s = totalSeconds % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function syncTimerUI() {
+    const st = currentState();
+    if (timerEl) timerEl.textContent = formatTime(st.elapsedSeconds);
+    if (pauseBtn) {
+      pauseBtn.setAttribute('aria-pressed', String(st.paused));
+      pauseBtn.setAttribute('aria-label', st.paused ? 'Resume timer' : 'Pause timer');
+      pauseBtn.setAttribute('title', st.paused ? 'Resume' : 'Pause');
+    }
+    if (iconPause) iconPause.toggleAttribute('hidden', st.paused);
+    if (iconPlay) iconPlay.toggleAttribute('hidden', !st.paused);
+    if (pauseOverlay) pauseOverlay.hidden = !st.paused;
+  }
+
+  function startTimerLoop() {
+    if (tickInterval) return;
+    tickInterval = setInterval(() => {
+      if (document.hidden) return;
+      const st = currentState();
+      if (st.paused || st.solved) return;
+      st.elapsedSeconds += 1;
+      if (timerEl) timerEl.textContent = formatTime(st.elapsedSeconds);
+      if (st.elapsedSeconds % 5 === 0) saveState();
+    }, 1000);
+  }
+
+  function setPaused(paused) {
+    const st = currentState();
+    if (st.paused === paused) return;
+    st.paused = paused;
+    if (paused) closePopovers();
+    syncTimerUI();
+    saveState();
+    announce(paused ? 'Board paused.' : 'Board resumed.');
+  }
+
+  pauseBtn.addEventListener('click', () => {
+    setPaused(!currentState().paused);
+  });
+
+  if (resumeBtn) {
+    resumeBtn.addEventListener('click', () => {
+      setPaused(false);
+      focusSelectedCell();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Undo / Redo Snapshot Stack
+  // -------------------------------------------------------------------------
+
+  function takeSnapshot(st) {
+    return {
+      userEntries: cloneBoard(st.userEntries),
+      candidates: cloneMapOfArrays(st.candidates),
+      autoCandidateExcluded: cloneMapOfArrays(st.autoCandidateExcluded),
+      manualErrorCells: st.manualErrorCells.slice(),
+      hintCell: st.hintCell ? { r: st.hintCell.r, c: st.hintCell.c } : null,
+    };
+  }
+
+  function applySnapshot(st, snap) {
+    st.userEntries = cloneBoard(snap.userEntries);
+    st.candidates = cloneMapOfArrays(snap.candidates);
+    st.autoCandidateExcluded = cloneMapOfArrays(snap.autoCandidateExcluded);
+    st.manualErrorCells = snap.manualErrorCells.slice();
+    st.hintCell = snap.hintCell ? { r: snap.hintCell.r, c: snap.hintCell.c } : null;
+    st.solved = isPuzzleSolved(activeDemoTier, st.userEntries);
+  }
+
+  function pushHistory(st) {
+    st.undoStack.push(takeSnapshot(st));
+    if (st.undoStack.length > MAX_HISTORY) st.undoStack.shift();
+    st.redoStack.length = 0;
+  }
+
+  function undo() {
+    const st = currentState();
+    if (st.paused || st.undoStack.length === 0) return;
+    st.redoStack.push(takeSnapshot(st));
+    const prev = st.undoStack.pop();
+    applySnapshot(st, prev);
+    renderAll();
+    saveState();
+    announce('Undid last move.');
+  }
+
+  function redo() {
+    const st = currentState();
+    if (st.paused || st.redoStack.length === 0) return;
+    st.undoStack.push(takeSnapshot(st));
+    const next = st.redoStack.pop();
+    applySnapshot(st, next);
+    renderAll();
+    saveState();
+    announce('Redid move.');
+  }
+
+  undoBtn.addEventListener('click', undo);
+  redoBtn.addEventListener('click', redo);
+
+  // -------------------------------------------------------------------------
+  // Core Sudoku Calculations (pure: Auto Candidates NEVER uses solution!)
   // -------------------------------------------------------------------------
 
   function getVal(r, c) {
-    return givens[r][c] || userEntries[r][c] || 0;
-  }
-
-  function getConflicts() {
-    const conflicts = new Set();
-    for (let r = 0; r < 9; r++) {
-      for (let c = 0; c < 9; c++) {
-        if (givens[r][c] !== 0) continue;
-        const val = userEntries[r][c];
-        if (val === 0) continue;
-
-        let dup = false;
-        for (let i = 0; i < 9; i++) {
-          if (i !== c && getVal(r, i) === val) { dup = true; break; }
-          if (i !== r && getVal(i, c) === val) { dup = true; break; }
-        }
-        if (!dup) {
-          const br = Math.floor(r / 3) * 3;
-          const bc = Math.floor(c / 3) * 3;
-          for (let dr = 0; dr < 3 && !dup; dr++) {
-            for (let dc = 0; dc < 3; dc++) {
-              const rr = br + dr;
-              const cc = bc + dc;
-              if ((rr !== r || cc !== c) && getVal(rr, cc) === val) {
-                dup = true;
-                break;
-              }
-            }
-          }
-        }
-        if (dup) conflicts.add(`${r},${c}`);
-      }
-    }
-    return conflicts;
+    const { givens } = currentPuzzle();
+    const st = currentState();
+    return givens[r][c] || st.userEntries[r][c] || 0;
   }
 
   function computeLegalCandidates(r, c) {
@@ -199,23 +595,110 @@
     return list;
   }
 
-  function checkSolved() {
-    for (let r = 0; r < 9; r++) {
-      for (let c = 0; c < 9; c++) {
-        if (getVal(r, c) !== solution[r][c]) return false;
+  function getDisplayedCandidates(r, c) {
+    const key = `${r},${c}`;
+    const st = currentState();
+    if (!options.autoCandidates) {
+      return st.candidates[key] || [];
+    }
+    // Purely derived from givens + userEntries (NEVER consults solution!)
+    const excluded = new Set(st.autoCandidateExcluded[key] || []);
+    return computeLegalCandidates(r, c).filter((n) => !excluded.has(n));
+  }
+
+  function getFlaggedErrorCells() {
+    const { givens, solution } = currentPuzzle();
+    const st = currentState();
+    const flagged = new Set(st.manualErrorCells);
+    if (options.autoCheckMistakes) {
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          if (givens[r][c] !== 0) continue;
+          const val = st.userEntries[r][c];
+          if (val !== 0 && val !== solution[r][c]) {
+            flagged.add(`${r},${c}`);
+          }
+        }
       }
     }
-    return true;
+    return flagged;
+  }
+
+  function hasAnyMistake() {
+    const { givens, solution } = currentPuzzle();
+    const st = currentState();
+    for (let r = 0; r < 9; r++) {
+      for (let c = 0; c < 9; c++) {
+        if (givens[r][c] !== 0) continue;
+        const val = st.userEntries[r][c];
+        if (val !== 0 && val !== solution[r][c]) return true;
+      }
+    }
+    return false;
+  }
+
+  function countPlacedDigit(n) {
+    let count = 0;
+    for (let r = 0; r < 9; r++) {
+      for (let c = 0; c < 9; c++) {
+        if (getVal(r, c) === n) count++;
+      }
+    }
+    return count;
+  }
+
+  // -------------------------------------------------------------------------
+  // Rendering
+  // -------------------------------------------------------------------------
+
+  function syncToolbarAndHeader() {
+    const st = currentState();
+    const { givens } = currentPuzzle();
+    const selVal = st.userEntries[st.selected.r][st.selected.c];
+    const selIsGiven = givens[st.selected.r][st.selected.c] !== 0;
+
+    demoTierTabs.forEach((tab) => {
+      tab.setAttribute('aria-pressed', String(tab.dataset.demoTier === activeDemoTier));
+    });
+    if (seedLabelEl) {
+      seedLabelEl.textContent = GOLDEN_SEEDS[activeDemoTier].seed;
+    }
+
+    undoBtn.disabled = st.undoStack.length === 0 || st.paused;
+    redoBtn.disabled = st.redoStack.length === 0 || st.paused;
+    eraseBtn.disabled = st.paused || selIsGiven;
+    hintBtn.disabled = st.paused || st.solved;
+    checkBtn.disabled = st.paused;
+
+    checkMenuItems.forEach((item) => {
+      if (item.dataset.checkScope === 'cell') {
+        item.disabled = selIsGiven || selVal === 0;
+      }
+    });
+
+    if (completeBanner) completeBanner.hidden = !st.solved;
+    if (completeText && st.solved) {
+      completeText.textContent = `Puzzle complete · ${formatTime(st.elapsedSeconds)}`;
+    }
+
+    syncTimerUI();
+  }
+
+  function syncOptionsUI() {
+    optionSwitches.forEach((input) => {
+      const key = input.dataset.option;
+      input.checked = Boolean(options[key]);
+    });
   }
 
   function renderBoard() {
-    const conflicts = getConflicts();
-    solved = checkSolved();
-    if (completeBanner) completeBanner.hidden = !solved;
+    const { givens } = currentPuzzle();
+    const st = currentState();
+    const errors = getFlaggedErrorCells();
 
-    const selectedVal = getVal(selected.r, selected.c);
-    const selBoxR = Math.floor(selected.r / 3);
-    const selBoxC = Math.floor(selected.c / 3);
+    const selectedVal = getVal(st.selected.r, st.selected.c);
+    const selBoxR = Math.floor(st.selected.r / 3);
+    const selBoxC = Math.floor(st.selected.c / 3);
 
     gridEl.innerHTML = '';
 
@@ -232,13 +715,16 @@
             const key = `${r},${c}`;
             const isGiven = givens[r][c] !== 0;
             const val = getVal(r, c);
-            const isSelected = selected.r === r && selected.c === c;
+            const isSelected = st.selected.r === r && st.selected.c === c;
             const isPeer =
               !isSelected &&
-              (r === selected.r || c === selected.c || (boxR === selBoxR && boxC === selBoxC));
-            const isIdentical = !isSelected && selectedVal !== 0 && val === selectedVal;
-            const isError = conflicts.has(key);
-            const isHint = hintCell && hintCell.r === r && hintCell.c === c;
+              ((options.highlightRow && r === st.selected.r) ||
+                (options.highlightCol && c === st.selected.c) ||
+                (options.highlightBox && boxR === selBoxR && boxC === selBoxC));
+            const isIdentical =
+              options.highlightIdentical && !isSelected && selectedVal !== 0 && val === selectedVal;
+            const isError = errors.has(key);
+            const isHint = st.hintCell && st.hintCell.r === r && st.hintCell.c === c;
 
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -257,12 +743,13 @@
             else if (isPeer && !isError && !isHint) classes.push('is-peer');
             btn.className = classes.join(' ');
 
+            const cands = val === 0 ? getDisplayedCandidates(r, c) : [];
             const labelParts = [`Row ${r + 1} Column ${c + 1}`];
             if (val !== 0) {
               labelParts.push(isGiven ? `Given ${val}` : `Normal ${val}`);
-              if (isError) labelParts.push('conflict');
-            } else if (candidates[key] && candidates[key].length > 0) {
-              labelParts.push(`Candidates ${candidates[key].join(', ')}`);
+              if (isError) labelParts.push('mistake');
+            } else if (cands.length > 0) {
+              labelParts.push(`Candidates ${cands.join(', ')}`);
             } else {
               labelParts.push('empty');
             }
@@ -281,10 +768,10 @@
               span.className = 'cell-digit';
               span.textContent = String(val);
               btn.appendChild(span);
-            } else if (candidates[key] && candidates[key].length > 0) {
+            } else if (cands.length > 0) {
               const cg = document.createElement('div');
               cg.className = 'cell-candidates';
-              const set = new Set(candidates[key]);
+              const set = new Set(cands);
               for (let n = 1; n <= 9; n++) {
                 const cs = document.createElement('span');
                 cs.className = 'cell-cand';
@@ -295,8 +782,9 @@
             }
 
             btn.addEventListener('click', () => {
-              selected = { r, c };
-              renderBoard();
+              st.selected = { r, c };
+              renderAll();
+              saveState();
               focusSelectedCell();
             });
 
@@ -308,65 +796,169 @@
     }
   }
 
-  function focusSelectedCell() {
-    const el = gridEl.querySelector(`[data-r="${selected.r}"][data-c="${selected.c}"]`);
-    if (el) el.focus({ preventScroll: true });
-  }
-
   function renderKeypad() {
     keypadEl.classList.toggle('is-candidate', demoMode === 'candidate');
     keypadEl.innerHTML = '';
     for (let n = 1; n <= 9; n++) {
+      const remaining = Math.max(0, 9 - countPlacedDigit(n));
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'key-btn';
-      btn.textContent = String(n);
-      btn.setAttribute(
-        'aria-label',
-        demoMode === 'candidate' ? `Toggle Candidate ${n}` : `Enter Normal ${n}`
-      );
+      if (demoMode === 'normal' && options.showRemainingCount && remaining === 0) {
+        btn.classList.add('is-depleted');
+      }
+
+      const digitSpan = document.createElement('span');
+      digitSpan.className = 'key-digit';
+      digitSpan.textContent = String(n);
+      btn.appendChild(digitSpan);
+
+      if (demoMode === 'normal' && options.showRemainingCount) {
+        const countSpan = document.createElement('span');
+        countSpan.className = 'key-count';
+        countSpan.textContent = String(remaining);
+        btn.appendChild(countSpan);
+      }
+
+      const aria =
+        demoMode === 'candidate'
+          ? `Toggle Candidate ${n}`
+          : options.showRemainingCount
+            ? `Enter Normal ${n}, ${remaining} remaining`
+            : `Enter Normal ${n}`;
+      btn.setAttribute('aria-label', aria);
+
       btn.addEventListener('click', () => applyDigit(n));
       keypadEl.appendChild(btn);
     }
   }
 
+  function renderAll() {
+    syncOptionsUI();
+    syncToolbarAndHeader();
+    renderBoard();
+    renderKeypad();
+  }
+
+  function focusSelectedCell() {
+    const st = currentState();
+    const el = gridEl.querySelector(`[data-r="${st.selected.r}"][data-c="${st.selected.c}"]`);
+    if (el) el.focus({ preventScroll: true });
+  }
+
+  // -------------------------------------------------------------------------
+  // Mutations (all undoable)
+  // -------------------------------------------------------------------------
+
+  function removeManualError(st, key) {
+    const idx = st.manualErrorCells.indexOf(key);
+    if (idx !== -1) st.manualErrorCells.splice(idx, 1);
+  }
+
   function applyDigit(n) {
-    const { r, c } = selected;
+    const st = currentState();
+    if (st.paused) return;
+    const { givens } = currentPuzzle();
+    const { r, c } = st.selected;
     if (givens[r][c] !== 0) {
       announce('Given cell cannot be changed.');
       return;
     }
     const key = `${r},${c}`;
+    const wasSolved = st.solved;
+
     if (demoMode === 'normal') {
-      const next = userEntries[r][c] === n ? 0 : n;
-      userEntries[r][c] = next;
-      if (next !== 0) delete candidates[key];
-      if (hintCell && hintCell.r === r && hintCell.c === c) hintCell = null;
-      announce(next === 0 ? `Cleared row ${r + 1} column ${c + 1}.` : `Entered ${next}.`);
+      pushHistory(st);
+      const next = st.userEntries[r][c] === n ? 0 : n;
+      st.userEntries[r][c] = next;
+      if (next !== 0) {
+        delete st.candidates[key];
+      }
+      removeManualError(st, key);
+      if (st.hintCell && st.hintCell.r === r && st.hintCell.c === c) {
+        st.hintCell = null;
+      }
+      st.solved = isPuzzleSolved(activeDemoTier, st.userEntries);
+      announce(next === 0 ? `Cleared row ${r + 1} column ${c + 1}.` : `Entered Normal ${next}.`);
+      if (!wasSolved && st.solved) {
+        playCompletionChime();
+        showToast('Puzzle complete!', 'success');
+      }
     } else {
-      if (userEntries[r][c] !== 0) return;
-      const set = new Set(candidates[key] || []);
-      if (set.has(n)) set.delete(n);
-      else set.add(n);
-      candidates[key] = Array.from(set).sort((a, b) => a - b);
-      announce(`Candidate ${n} ${set.has(n) ? 'added' : 'removed'}.`);
+      if (st.userEntries[r][c] !== 0) return;
+      pushHistory(st);
+      if (options.autoCandidates) {
+        const legal = computeLegalCandidates(r, c);
+        if (!legal.includes(n)) {
+          // Restore history since no legal auto candidate changed
+          st.undoStack.pop();
+          return;
+        }
+        const ex = new Set(st.autoCandidateExcluded[key] || []);
+        if (ex.has(n)) {
+          ex.delete(n);
+          announce(`Candidate ${n} restored.`);
+        } else {
+          ex.add(n);
+          announce(`Candidate ${n} hidden.`);
+        }
+        const arr = Array.from(ex).sort((a, b) => a - b);
+        if (arr.length > 0) st.autoCandidateExcluded[key] = arr;
+        else delete st.autoCandidateExcluded[key];
+      } else {
+        const set = new Set(st.candidates[key] || []);
+        if (set.has(n)) {
+          set.delete(n);
+          announce(`Candidate ${n} removed.`);
+        } else {
+          set.add(n);
+          announce(`Candidate ${n} added.`);
+        }
+        const arr = Array.from(set).sort((a, b) => a - b);
+        if (arr.length > 0) st.candidates[key] = arr;
+        else delete st.candidates[key];
+      }
     }
-    renderBoard();
+
+    renderAll();
+    saveState();
   }
 
   function eraseSelected() {
-    const { r, c } = selected;
+    const st = currentState();
+    if (st.paused) return;
+    const { givens } = currentPuzzle();
+    const { r, c } = st.selected;
     if (givens[r][c] !== 0) return;
     const key = `${r},${c}`;
-    userEntries[r][c] = 0;
-    delete candidates[key];
+    const hasContent =
+      st.userEntries[r][c] !== 0 ||
+      (st.candidates[key] && st.candidates[key].length > 0) ||
+      (st.autoCandidateExcluded[key] && st.autoCandidateExcluded[key].length > 0) ||
+      st.manualErrorCells.includes(key);
+    if (!hasContent) return;
+
+    pushHistory(st);
+    st.userEntries[r][c] = 0;
+    delete st.candidates[key];
+    delete st.autoCandidateExcluded[key];
+    removeManualError(st, key);
+    st.solved = false;
     announce(`Cleared row ${r + 1} column ${c + 1}.`);
-    renderBoard();
+    renderAll();
+    saveState();
   }
 
   function triggerHint() {
+    const st = currentState();
+    if (st.paused || st.solved) return;
+
+    if (hasAnyMistake()) {
+      showToast('Fix an incorrect entry first, or use Check to find it.', 'warning');
+      return;
+    }
+
     let target = null;
-    // Prefer an empty cell with the fewest legal candidates
     let bestCount = 10;
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 9; c++) {
@@ -374,22 +966,92 @@
         const lc = computeLegalCandidates(r, c);
         if (lc.length > 0 && lc.length < bestCount) {
           bestCount = lc.length;
-          target = { r, c, lc };
+          target = { r, c };
         }
       }
     }
     if (!target) {
-      announce('No empty cells left to hint.');
+      showToast('No empty cells left to hint.', 'success');
       return;
     }
-    hintCell = { r: target.r, c: target.c };
-    selected = { r: target.r, c: target.c };
-    const key = `${target.r},${target.c}`;
-    if (!candidates[key] || candidates[key].length === 0) {
-      candidates[key] = target.lc;
+
+    st.hintCell = { r: target.r, c: target.c };
+    st.selected = { r: target.r, c: target.c };
+    renderAll();
+    saveState();
+    announce(`Hint highlighted at row ${target.r + 1} column ${target.c + 1}.`);
+    focusSelectedCell();
+  }
+
+  function runManualCheck(scope) {
+    const st = currentState();
+    if (st.paused) return;
+    const { givens, solution } = currentPuzzle();
+    const { r: sr, c: sc } = st.selected;
+    const coords = [];
+
+    if (scope === 'cell') {
+      coords.push([sr, sc]);
+    } else if (scope === 'row') {
+      for (let c = 0; c < 9; c++) coords.push([sr, c]);
+    } else if (scope === 'col') {
+      for (let r = 0; r < 9; r++) coords.push([r, sc]);
+    } else if (scope === 'box') {
+      const br = Math.floor(sr / 3) * 3;
+      const bc = Math.floor(sc / 3) * 3;
+      for (let dr = 0; dr < 3; dr++) {
+        for (let dc = 0; dc < 3; dc++) {
+          coords.push([br + dr, bc + dc]);
+        }
+      }
     }
-    renderBoard();
-    announce(`Hint at row ${target.r + 1} column ${target.c + 1}.`);
+
+    const newlyFlagged = [];
+    let mistakesInScope = 0;
+    for (const [r, c] of coords) {
+      if (givens[r][c] !== 0) continue;
+      const val = st.userEntries[r][c];
+      if (val !== 0 && val !== solution[r][c]) {
+        mistakesInScope++;
+        const k = `${r},${c}`;
+        if (!st.manualErrorCells.includes(k)) newlyFlagged.push(k);
+      }
+    }
+
+    if (newlyFlagged.length > 0) {
+      pushHistory(st);
+      st.manualErrorCells.push(...newlyFlagged);
+    }
+
+    closePopovers();
+    renderAll();
+    saveState();
+
+    const scopeNames = {
+      cell: 'this cell',
+      row: 'this row',
+      col: 'this column',
+      box: 'this box',
+    };
+    if (mistakesInScope === 0) {
+      showToast(`No mistakes in ${scopeNames[scope]}.`, 'success');
+    } else {
+      showToast(
+        mistakesInScope === 1
+          ? `1 mistake found in ${scopeNames[scope]}.`
+          : `${mistakesInScope} mistakes found in ${scopeNames[scope]}.`,
+        'error'
+      );
+    }
+  }
+
+  function resetCurrentPuzzle() {
+    puzzleStates[activeDemoTier] = createInitialPuzzleState(activeDemoTier);
+    closePopovers();
+    setMode('normal');
+    renderAll();
+    saveState();
+    showToast('Puzzle reset.', '');
   }
 
   function setMode(mode) {
@@ -399,38 +1061,109 @@
     renderKeypad();
   }
 
+  function switchDemoTier(tierKey) {
+    if (!PARSED_PUZZLES[tierKey]) return;
+    if (activeDemoTier !== tierKey) {
+      activeDemoTier = tierKey;
+      closePopovers();
+      renderAll();
+      saveState();
+      announce(`Loaded ${GOLDEN_SEEDS[tierKey].label} Seed ${GOLDEN_SEEDS[tierKey].seed}.`);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Popovers (Options & Manual Check)
+  // -------------------------------------------------------------------------
+
+  function closePopovers() {
+    if (optionsPopover) optionsPopover.hidden = true;
+    if (optionsBtn) optionsBtn.setAttribute('aria-expanded', 'false');
+    if (checkPopover) checkPopover.hidden = true;
+    if (checkBtn) checkBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function togglePopover(popover, triggerBtn) {
+    const willOpen = popover.hidden;
+    closePopovers();
+    if (willOpen) {
+      popover.hidden = false;
+      triggerBtn.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  optionsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePopover(optionsPopover, optionsBtn);
+  });
+
+  checkBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    syncToolbarAndHeader();
+    togglePopover(checkPopover, checkBtn);
+  });
+
+  optionsPopover.addEventListener('click', (e) => e.stopPropagation());
+  checkPopover.addEventListener('click', (e) => e.stopPropagation());
+
+  document.addEventListener('click', () => {
+    closePopovers();
+  });
+
+  optionSwitches.forEach((input) => {
+    input.addEventListener('change', () => {
+      const key = input.dataset.option;
+      options[key] = input.checked;
+      saveOptions();
+      renderAll();
+    });
+  });
+
+  checkMenuItems.forEach((item) => {
+    item.addEventListener('click', () => {
+      runManualCheck(item.dataset.checkScope);
+    });
+  });
+
+  demoTierTabs.forEach((tab) => {
+    tab.addEventListener('click', () => switchDemoTier(tab.dataset.demoTier));
+  });
+
   normalBtn.addEventListener('click', () => setMode('normal'));
   candBtn.addEventListener('click', () => setMode('candidate'));
   hintBtn.addEventListener('click', triggerHint);
   eraseBtn.addEventListener('click', eraseSelected);
+  resetBtn.addEventListener('click', resetCurrentPuzzle);
 
-  resetBtn.addEventListener('click', () => {
-    userEntries = createInitialEntries();
-    candidates = createInitialCandidates();
-    hintCell = { r: 3, c: 3 };
-    selected = { r: 3, c: 6 };
-    setMode('normal');
-    renderBoard();
-    announce('Demo board reset.');
-  });
-
+  // Keyboard shortcuts
   gridEl.addEventListener('keydown', (e) => {
+    const st = currentState();
+    if (st.paused) return;
     let handled = true;
-    if (e.key === 'ArrowUp') {
-      selected = { r: (selected.r + 8) % 9, c: selected.c };
-      renderBoard();
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if (e.shiftKey) redo();
+      else undo();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+      redo();
+    } else if (e.key === 'ArrowUp') {
+      st.selected = { r: (st.selected.r + 8) % 9, c: st.selected.c };
+      renderAll();
+      saveState();
       focusSelectedCell();
     } else if (e.key === 'ArrowDown') {
-      selected = { r: (selected.r + 1) % 9, c: selected.c };
-      renderBoard();
+      st.selected = { r: (st.selected.r + 1) % 9, c: st.selected.c };
+      renderAll();
+      saveState();
       focusSelectedCell();
     } else if (e.key === 'ArrowLeft') {
-      selected = { r: selected.r, c: (selected.c + 8) % 9 };
-      renderBoard();
+      st.selected = { r: st.selected.r, c: (st.selected.c + 8) % 9 };
+      renderAll();
+      saveState();
       focusSelectedCell();
     } else if (e.key === 'ArrowRight') {
-      selected = { r: selected.r, c: (selected.c + 1) % 9 };
-      renderBoard();
+      st.selected = { r: st.selected.r, c: (st.selected.c + 1) % 9 };
+      renderAll();
+      saveState();
       focusSelectedCell();
     } else if (e.key >= '1' && e.key <= '9') {
       applyDigit(Number(e.key));
@@ -444,15 +1177,33 @@
       setMode('candidate');
     } else if (e.key === 'h' || e.key === 'H') {
       triggerHint();
-      focusSelectedCell();
     } else {
       handled = false;
     }
     if (handled) e.preventDefault();
   });
 
+  // Global Undo/Redo when focus is inside the demo device frame
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closePopovers();
+      closeLightbox();
+      return;
+    }
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !gridEl.contains(e.target)) {
+      if (e.shiftKey) redo();
+      else undo();
+      e.preventDefault();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y' && !gridEl.contains(e.target)) {
+      redo();
+      e.preventDefault();
+    }
+  });
+
   // -------------------------------------------------------------------------
-  // Seed Share Card (real golden v1 seeds, zero fake URLs)
+  // Seed Share Card (real golden v1 seeds + Load in demo)
   // -------------------------------------------------------------------------
 
   const seedTabs = document.querySelectorAll('[data-seed-tier]');
@@ -461,9 +1212,10 @@
   const seedMetaEl = document.getElementById('showcase-seed-meta');
   const copySeedBtn = document.getElementById('showcase-copy-code');
   const copyMsgBtn = document.getElementById('showcase-copy-message');
+  const loadDemoBtn = document.getElementById('showcase-load-demo');
 
   function updateSeedCard(tierKey) {
-    activeSeedKey = tierKey;
+    activeSeedCardKey = tierKey;
     const entry = GOLDEN_SEEDS[tierKey] || GOLDEN_SEEDS.hard;
     seedTabs.forEach((tab) => {
       tab.setAttribute('aria-pressed', String(tab.dataset.seedTier === tierKey));
@@ -478,6 +1230,16 @@
   seedTabs.forEach((tab) => {
     tab.addEventListener('click', () => updateSeedCard(tab.dataset.seedTier));
   });
+
+  if (loadDemoBtn) {
+    loadDemoBtn.addEventListener('click', () => {
+      switchDemoTier(activeSeedCardKey);
+      if (demoFrame) {
+        demoFrame.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      showToast(`Loaded ${GOLDEN_SEEDS[activeSeedCardKey].label} · ${GOLDEN_SEEDS[activeSeedCardKey].seed}`, '');
+    });
+  }
 
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
@@ -520,9 +1282,9 @@
     });
   }
 
-  bindCopyButton(copySeedBtn, () => (GOLDEN_SEEDS[activeSeedKey] || GOLDEN_SEEDS.hard).seed);
+  bindCopyButton(copySeedBtn, () => (GOLDEN_SEEDS[activeSeedCardKey] || GOLDEN_SEEDS.hard).seed);
   bindCopyButton(copyMsgBtn, () => {
-    const entry = GOLDEN_SEEDS[activeSeedKey] || GOLDEN_SEEDS.hard;
+    const entry = GOLDEN_SEEDS[activeSeedCardKey] || GOLDEN_SEEDS.hard;
     return `Gridline ${entry.label} · Seed ${entry.seed}`;
   });
 
@@ -573,9 +1335,6 @@
       if (e.target === lightbox) closeLightbox();
     });
   }
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeLightbox();
-  });
 
   // -------------------------------------------------------------------------
   // Live Release Metadata (graceful static fallback to v0.2.1 / 1.6 MB)
@@ -616,6 +1375,7 @@
 
   // Initial render
   setMode('normal');
-  renderBoard();
+  renderAll();
+  startTimerLoop();
   hydrateLatestRelease();
 })();
