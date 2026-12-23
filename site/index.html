@@ -167,42 +167,161 @@
             <div class="device-frame" id="demo-device-frame">
               <div class="demo-header">
                 <div class="demo-meta">
-                  <span class="tier-pill">Hard</span>
-                  <span class="demo-caption">Tap any cell</span>
+                  <div class="demo-tier-tabs" role="group" aria-label="Demo difficulty">
+                    <button type="button" class="demo-tier-tab" data-demo-tier="easy" aria-pressed="false">Easy</button>
+                    <button type="button" class="demo-tier-tab" data-demo-tier="medium" aria-pressed="false">Med</button>
+                    <button type="button" class="demo-tier-tab" data-demo-tier="hard" aria-pressed="true">Hard</button>
+                  </div>
+                  <span class="demo-seed" id="demo-seed-label" title="Current puzzle Seed">H-7K2M9Q</span>
                 </div>
-                <div class="demo-tools">
-                  <button id="demo-hint-btn" type="button" class="tool-hint">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M9 18h6"/>
-                      <path d="M10 22h4"/>
-                      <path d="M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.3 1 2.1V17h6v-.2c0-.8.3-1.6 1-2.1A7 7 0 0 0 12 2z"/>
+                <div class="demo-status-tools">
+                  <span class="demo-timer tabular" id="demo-timer" aria-label="Elapsed time">00:00</span>
+                  <button id="demo-pause-btn" type="button" class="tool-icon-btn" aria-pressed="false" aria-label="Pause timer" title="Pause">
+                    <svg id="demo-icon-pause" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="6" y="4" width="4" height="16" rx="1"/>
+                      <rect x="14" y="4" width="4" height="16" rx="1"/>
                     </svg>
-                    <span>Hint</span>
-                  </button>
-                  <button id="demo-erase-btn" type="button" class="tool-icon-btn" aria-label="Clear selected cell" title="Clear cell">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/>
-                      <path d="m18 9-6 6"/>
-                      <path d="m12 9 6 6"/>
+                    <svg id="demo-icon-play" class="icon" viewBox="0 0 24 24" aria-hidden="true" hidden>
+                      <polygon points="6,4 20,12 6,20"/>
                     </svg>
                   </button>
-                  <button id="demo-reset-btn" type="button" class="tool-icon-btn" aria-label="Reset demo board" title="Reset board">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
-                      <path d="M3 3v5h5"/>
-                    </svg>
-                  </button>
+                  <div class="popover-anchor">
+                    <button id="demo-options-btn" type="button" class="tool-icon-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="demo-options-popover" aria-label="Board options" title="Options">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                      </svg>
+                    </button>
+
+                    <!-- Options Popover -->
+                    <div id="demo-options-popover" class="demo-popover demo-options-popover" role="dialog" aria-label="Board options" hidden>
+                      <div class="popover-section">
+                        <span class="popover-heading">Highlights</span>
+                        <label class="option-row">
+                          <span class="option-label">Highlight Row</span>
+                          <input type="checkbox" class="option-switch" data-option="highlightRow" checked>
+                        </label>
+                        <label class="option-row">
+                          <span class="option-label">Highlight Column</span>
+                          <input type="checkbox" class="option-switch" data-option="highlightCol" checked>
+                        </label>
+                        <label class="option-row">
+                          <span class="option-label">Highlight 3×3 Box</span>
+                          <input type="checkbox" class="option-switch" data-option="highlightBox" checked>
+                        </label>
+                        <label class="option-row">
+                          <span class="option-label">Highlight Identical Numbers</span>
+                          <input type="checkbox" class="option-switch" data-option="highlightIdentical" checked>
+                        </label>
+                      </div>
+
+                      <div class="popover-divider"></div>
+
+                      <div class="popover-section">
+                        <span class="popover-heading">Assists</span>
+                        <label class="option-row">
+                          <span class="option-label">Auto-check Mistakes</span>
+                          <input type="checkbox" class="option-switch" data-option="autoCheckMistakes" checked>
+                        </label>
+                        <label class="option-row">
+                          <span class="option-label">Auto Candidates</span>
+                          <input type="checkbox" class="option-switch" data-option="autoCandidates">
+                        </label>
+                        <label class="option-row">
+                          <span class="option-label">Show Remaining Count</span>
+                          <input type="checkbox" class="option-switch" data-option="showRemainingCount" checked>
+                        </label>
+                        <label class="option-row">
+                          <span class="option-label">Sound on Completion</span>
+                          <input type="checkbox" class="option-switch" data-option="soundOnComplete" checked>
+                        </label>
+                      </div>
+
+                      <div class="popover-divider"></div>
+
+                      <button id="demo-reset-btn" type="button" class="popover-reset-btn">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                          <path d="M3 3v5h5"/>
+                        </svg>
+                        <span>Reset Puzzle</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <div id="demo-sudoku-grid" class="sudoku-grid" role="grid" aria-label="Interactive Gridline Sudoku preview"></div>
+              <!-- Compact 5-Action Toolbar -->
+              <div class="demo-toolbar" role="toolbar" aria-label="Board actions">
+                <button id="demo-undo-btn" type="button" class="action-btn" disabled aria-label="Undo" title="Undo (Ctrl+Z)">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 7v6h6"/>
+                    <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
+                  </svg>
+                  <span>Undo</span>
+                </button>
+                <button id="demo-redo-btn" type="button" class="action-btn" disabled aria-label="Redo" title="Redo (Ctrl+Y)">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M21 7v6h-6"/>
+                    <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/>
+                  </svg>
+                  <span>Redo</span>
+                </button>
+                <button id="demo-erase-btn" type="button" class="action-btn" aria-label="Erase selected cell" title="Erase">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/>
+                    <path d="m18 9-6 6"/>
+                    <path d="m12 9 6 6"/>
+                  </svg>
+                  <span>Erase</span>
+                </button>
+                <button id="demo-hint-btn" type="button" class="action-btn action-btn--hint" aria-label="Show hint" title="Hint (H)">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 18h6"/>
+                    <path d="M10 22h4"/>
+                    <path d="M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.3 1 2.1V17h6v-.2c0-.8.3-1.6 1-2.1A7 7 0 0 0 12 2z"/>
+                  </svg>
+                  <span>Hint</span>
+                </button>
+                <div class="popover-anchor">
+                  <button id="demo-check-btn" type="button" class="action-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="demo-check-popover" aria-label="Check mistakes" title="Check">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9"/>
+                      <path d="m8.5 12 2.5 2.5 4.5-5"/>
+                    </svg>
+                    <span>Check</span>
+                  </button>
+
+                  <!-- Manual Check Menu -->
+                  <div id="demo-check-popover" class="demo-popover demo-check-popover" role="menu" aria-label="Check scope" hidden>
+                    <button type="button" class="check-menu-item" role="menuitem" data-check-scope="cell">Check Cell</button>
+                    <button type="button" class="check-menu-item" role="menuitem" data-check-scope="row">Check Row</button>
+                    <button type="button" class="check-menu-item" role="menuitem" data-check-scope="col">Check Column</button>
+                    <button type="button" class="check-menu-item" role="menuitem" data-check-scope="box">Check 3×3 Box</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Board Stage (Grid + Opaque Pause Overlay + Floating Inline Toast) -->
+              <div class="board-stage">
+                <div id="demo-sudoku-grid" class="sudoku-grid" role="grid" aria-label="Interactive Gridline Sudoku preview"></div>
+
+                <div id="demo-pause-overlay" class="demo-pause-overlay" hidden>
+                  <div class="pause-card">
+                    <span class="pause-title">Paused</span>
+                    <button id="demo-resume-btn" type="button" class="btn-resume">Resume</button>
+                  </div>
+                </div>
+
+                <div id="demo-toast" class="demo-toast" role="status" aria-live="polite" hidden></div>
+              </div>
 
               <div id="demo-complete" class="demo-complete" hidden>
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="12" cy="12" r="9"/>
                   <path d="m8.5 12 2.5 2.5 4.5-5"/>
                 </svg>
-                <span>Puzzle complete · Pure logic</span>
+                <span id="demo-complete-text">Puzzle complete · Pure logic</span>
               </div>
 
               <div class="demo-controls">
@@ -559,9 +678,12 @@
                 </button>
               </div>
 
-              <p class="share-footnote">
-                Enter any <strong>E-</strong>, <strong>M-</strong>, or <strong>H-</strong> Seed in Home’s <strong>#</strong> button to load the identical board on any device. Non-repeating history skips Seeds you’ve already seen.
-              </p>
+              <div class="share-footnote-row">
+                <p class="share-footnote">
+                  Enter any <strong>E-</strong>, <strong>M-</strong>, or <strong>H-</strong> Seed in Home’s <strong>#</strong> button to load the identical board on any device. Non-repeating history skips Seeds you’ve already seen.
+                </p>
+                <button id="showcase-load-demo" type="button" class="load-demo-btn">Load in demo</button>
+              </div>
             </div>
           </div>
         </div>
