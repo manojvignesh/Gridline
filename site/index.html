@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gridline — Pure Logic Sudoku for Android</title>
+  <meta name="description" content="Gridline is a free, open-source, 100% offline Sudoku app for Android built with Kotlin Multiplatform. Deterministic v1 seeds, tactile Candidate notes, crisp Light mode, and true-black AMOLED Dark.">
+  <meta name="keywords" content="Gridline, Sudoku, Android Sudoku, offline Sudoku, open source Sudoku, AMOLED Dark Sudoku, deterministic seed Sudoku, Kotlin Multiplatform, Compose Multiplatform">
+  <meta name="author" content="Manoj Vignesh">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#F7F9FC">
+  <link rel="canonical" href="https://manojvignesh.github.io/Gridline/">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/logo.png">
+
+  <!-- Open Graph / Social -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Gridline">
+  <meta property="og:title" content="Gridline — Pure Logic Sudoku for Android">
+  <meta property="og:description" content="No ads. No streaks. No clutter. Crisp 9×9 geometry, tactile Candidate notes, deterministic Seeds, and true-black #000000 AMOLED Dark. 100% offline &amp; open source.">
+  <meta property="og:url" content="https://manojvignesh.github.io/Gridline/">
+  <meta property="og:image" content="https://manojvignesh.github.io/Gridline/assets/og-banner.jpg">
+  <meta property="og:image:width" content="1344">
+  <meta property="og:image:height" content="756">
+  <meta property="og:image:alt" content="Gridline — Focused daily Sudoku in Light and AMOLED Dark">
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Gridline — Pure Logic Sudoku for Android">
+  <meta name="twitter:description" content="Crisp 9×9 geometry, tactile Candidate notes, deterministic Seeds, and true-black AMOLED Dark. 100% offline &amp; open source.">
+  <meta name="twitter:image" content="https://manojvignesh.github.io/Gridline/assets/og-banner.jpg">
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "Gridline",
+      "operatingSystem": "Android 7.0+",
+      "applicationCategory": "GameApplication",
+      "description": "Free, open-source, 100% offline Sudoku for Android with deterministic v1 Seeds, logical grading, tactile Candidate notes, and true-black AMOLED Dark mode.",
+      "url": "https://manojvignesh.github.io/Gridline/",
+      "downloadUrl": "https://github.com/manojvignesh/Gridline/releases/latest",
+      "softwareVersion": "0.2.1",
+      "license": "https://github.com/manojvignesh/Gridline/blob/main/LICENSE",
+      "author": {
+        "@type": "Person",
+        "name": "Manoj Vignesh",
+        "url": "https://github.com/manojvignesh"
+      },
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      }
+    }
+  </script>
+
+  <!-- Prevent theme flash before first paint -->
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem('gridline-theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (_) {}
+    })();
+  </script>
+
+  <!-- Typography: Manrope, Commissioner, Red Hat Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600&family=Manrope:wght@500;600;700&family=Red+Hat+Mono:wght@500;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to content</a>
+
+  <div class="app-shell">
+    <!-- Minimal Floating Top Navigation -->
+    <header class="site-header" id="site-header">
+      <div class="container header-inner">
+        <a href="#top" class="brand">
+          <img src="assets/logo.png" alt="Gridline logo" class="brand-logo" width="32" height="32">
+          <span class="brand-name">Gridline</span>
+          <span class="version-pill" id="version-pill">v0.2.1</span>
+        </a>
+
+        <nav aria-label="Primary navigation" class="nav">
+          <a href="#craft" class="nav-link">Craft</a>
+          <a href="#polarity" class="nav-link">AMOLED</a>
+          <a href="#features" class="nav-link">Features</a>
+          <a href="#share" class="nav-link">Seeds</a>
+
+          <button id="theme-toggle-btn" type="button" class="theme-toggle" aria-pressed="false" aria-label="Switch to AMOLED Dark mode">
+            <svg id="theme-icon-moon" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+            </svg>
+            <svg id="theme-icon-sun" class="icon" viewBox="0 0 24 24" aria-hidden="true" hidden>
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+            <span id="theme-toggle-label">AMOLED</span>
+          </button>
+
+          <a href="#download" class="nav-download">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content">
+      <!-- Hero: Asymmetric Architectural Canvas + Live Interactive Gridline Board -->
+      <section id="top" class="hero">
+        <div class="container hero-grid">
+          <!-- Editorial Left Column -->
+          <div class="hero-copy">
+            <div class="eyebrow">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              <span>Offline-first Sudoku for Android</span>
+            </div>
+
+            <div class="hero-heading-group">
+              <h1 class="display-title">Sudoku, stripped to pure logic.</h1>
+              <p class="hero-subcopy">
+                No ads. No streaks. No clutter. Just crisp 9×9 geometry, tactile Candidate notes, and deterministic boards you can share with a single Seed.
+              </p>
+            </div>
+
+            <div class="hero-actions">
+              <a href="https://github.com/manojvignesh/Gridline/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary" id="hero-primary-cta">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v12"/>
+                  <path d="m7 10 5 5 5-5"/>
+                  <path d="M5 20h14"/>
+                </svg>
+                <span>Download APK</span>
+              </a>
+              <a href="https://github.com/manojvignesh/Gridline" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" id="hero-secondary-cta">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m8 9-3 3 3 3"/>
+                  <path d="m16 9 3 3-3 3"/>
+                  <path d="m14 5-4 14"/>
+                </svg>
+                <span>View on GitHub</span>
+              </a>
+            </div>
+
+            <div class="spec-strip">
+              <div class="spec-item">
+                <span class="spec-value" id="apk-size-value">1.6 MB</span>
+                <span class="spec-label">Release APK</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-value">0</span>
+                <span class="spec-label">Trackers</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-value">AMOLED</span>
+                <span class="spec-label">True #000000</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive Centerpiece: Live Playable Gridline Board -->
+          <div class="hero-demo-wrap">
+            <div class="device-frame" id="demo-device-frame">
+              <div class="demo-header">
+                <div class="demo-meta">
+                  <span class="tier-pill">Hard</span>
+                  <span class="demo-caption">Tap any cell</span>
+                </div>
+                <div class="demo-tools">
+                  <button id="demo-hint-btn" type="button" class="tool-hint">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M9 18h6"/>
+                      <path d="M10 22h4"/>
+                      <path d="M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.3 1 2.1V17h6v-.2c0-.8.3-1.6 1-2.1A7 7 0 0 0 12 2z"/>
+                    </svg>
+                    <span>Hint</span>
+                  </button>
+                  <button id="demo-erase-btn" type="button" class="tool-icon-btn" aria-label="Clear selected cell" title="Clear cell">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/>
+                      <path d="m18 9-6 6"/>
+                      <path d="m12 9 6 6"/>
+                    </svg>
+                  </button>
+                  <button id="demo-reset-btn" type="button" class="tool-icon-btn" aria-label="Reset demo board" title="Reset board">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                      <path d="M3 3v5h5"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div id="demo-sudoku-grid" class="sudoku-grid" role="grid" aria-label="Interactive Gridline Sudoku preview"></div>
+
+              <div id="demo-complete" class="demo-complete" hidden>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"/>
+                  <path d="m8.5 12 2.5 2.5 4.5-5"/>
+                </svg>
+                <span>Puzzle complete · Pure logic</span>
+              </div>
+
+              <div class="demo-controls">
+                <div class="mode-bar" role="group" aria-label="Input mode">
+                  <button id="demo-mode-normal" type="button" class="mode-btn" aria-pressed="true">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 20h9"/>
+                      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>
+                    </svg>
+                    <span>Normal</span>
+                  </button>
+                  <button id="demo-mode-candidate" type="button" class="mode-btn" aria-pressed="false">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="3" y="3" width="18" height="18" rx="2"/>
+                      <path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>
+                    </svg>
+                    <span>Candidate</span>
+                  </button>
+                </div>
+
+                <div id="demo-keypad" class="keypad" aria-label="Digit keypad"></div>
+              </div>
+
+              <span id="demo-live-status" class="sr-only" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 1: Tactile Cell Anatomy -->
+      <section id="craft" class="section">
+        <div class="container section-stack">
+          <div class="section-head section-head-split">
+            <div>
+              <span class="kicker">01 / Visual Grammar</span>
+              <h2 class="section-title">Every state, deliberate.</h2>
+            </div>
+            <p class="section-lead">
+              Zero heavy borders. Zero overlapping badges. Tonal surfaces separate Givens, peers, Candidates, and Hints at a glance.
+            </p>
+          </div>
+
+          <div class="anatomy-grid">
+            <div class="anatomy-card">
+              <div class="anatomy-tile tile-given">5</div>
+              <div>
+                <span class="anatomy-name">Given</span>
+                <span class="anatomy-desc">Locked ink</span>
+              </div>
+            </div>
+
+            <div class="anatomy-card">
+              <div class="anatomy-tile tile-normal">4</div>
+              <div>
+                <span class="anatomy-name">Normal</span>
+                <span class="anatomy-desc">Cobalt digit</span>
+              </div>
+            </div>
+
+            <div class="anatomy-card">
+              <div class="anatomy-tile tile-selected">4</div>
+              <div>
+                <span class="anatomy-name">Selected</span>
+                <span class="anatomy-desc">Active focus</span>
+              </div>
+            </div>
+
+            <div class="anatomy-card">
+              <div class="anatomy-tile tile-peer">8</div>
+              <div>
+                <span class="anatomy-name">Peer</span>
+                <span class="anatomy-desc">Row, col &amp; box</span>
+              </div>
+            </div>
+
+            <div class="anatomy-card">
+              <div class="anatomy-tile tile-hint" aria-label="Hint cell with candidates 2, 3, 5, 7">
+                <span></span><span>2</span><span>3</span>
+                <span></span><span>5</span><span></span>
+                <span>7</span><span></span><span></span>
+              </div>
+              <div>
+                <span class="anatomy-name">Hint</span>
+                <span class="anatomy-desc">Pure warm fill</span>
+              </div>
+            </div>
+
+            <div class="anatomy-card">
+              <div class="anatomy-tile tile-error">
+                <span class="error-dot" aria-hidden="true"></span>
+                <span>2</span>
+              </div>
+              <div>
+                <span class="anatomy-name">Conflict</span>
+                <span class="anatomy-desc">Soft corner dot</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 2: Dual Polarity + Real v0.2.1 Screenshots -->
+      <section id="polarity" class="section">
+        <div class="container section-stack">
+          <div class="section-head">
+            <div>
+              <span class="kicker">02 / Dual Polarity</span>
+              <h2 class="section-title">Light for daylight. Pure black for midnight.</h2>
+            </div>
+          </div>
+
+          <div class="polarity-grid">
+            <div class="polarity-card polarity-card--light">
+              <div class="polarity-top">
+                <div>
+                  <span class="polarity-title">Crisp Alabaster</span>
+                  <span class="polarity-hex">#F7F9FC · #0037B0</span>
+                </div>
+                <span class="polarity-badge" aria-hidden="true">
+                  <svg class="icon" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="4"/>
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+                  </svg>
+                </span>
+              </div>
+
+              <div class="polarity-complete">
+                <div class="complete-left">
+                  <div class="complete-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="9"/>
+                      <path d="m8.5 12 2.5 2.5 4.5-5"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <span class="complete-title">Puzzle complete</span>
+                    <span class="complete-sub">Hard · 0 hints · 0 mistakes</span>
+                  </div>
+                </div>
+                <span class="complete-time">12:48</span>
+              </div>
+            </div>
+
+            <div class="polarity-card polarity-card--dark">
+              <div class="polarity-top">
+                <div>
+                  <span class="polarity-title">AMOLED Dark</span>
+                  <span class="polarity-hex">#000000 · #B7C4FF</span>
+                </div>
+                <span class="polarity-badge" aria-hidden="true">
+                  <svg class="icon" viewBox="0 0 24 24">
+                    <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+                  </svg>
+                </span>
+              </div>
+
+              <div class="polarity-complete">
+                <div class="complete-left">
+                  <div class="complete-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="9"/>
+                      <path d="m8.5 12 2.5 2.5 4.5-5"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <span class="complete-title">Puzzle complete</span>
+                    <span class="complete-sub">Hard · Personal best</span>
+                  </div>
+                </div>
+                <span class="complete-time">09:14</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Real Android Screenshots -->
+          <div class="screens-block">
+            <div class="screens-header">
+              <span class="screens-label">Captured on Android · v0.2.1</span>
+              <span class="screens-label">Tap any screen to inspect</span>
+            </div>
+
+            <div class="screens-rail">
+              <figure class="screen-card">
+                <button type="button" class="screen-trigger" data-lightbox-src="assets/home-light.png" data-lightbox-alt="Gridline Home screen in Light mode" data-lightbox-caption="Home · Light">
+                  <img src="assets/home-light.png" alt="Gridline Home screen in Light mode showing resume card, difficulty selector, Stats and History, and Settings" width="427" height="960" loading="lazy">
+                </button>
+                <figcaption class="screen-caption">Home · Light</figcaption>
+              </figure>
+
+              <figure class="screen-card">
+                <button type="button" class="screen-trigger" data-lightbox-src="assets/game-light.png" data-lightbox-alt="Gridline gameplay screen in Light mode with Auto Candidates and Hint highlight" data-lightbox-caption="Auto Candidates · Light">
+                  <img src="assets/game-light.png" alt="Gridline gameplay screen in Light mode with Auto Candidates, Hint highlight, and remaining digit counts" width="427" height="960" loading="lazy">
+                </button>
+                <figcaption class="screen-caption">Auto Candidates · Light</figcaption>
+              </figure>
+
+              <figure class="screen-card">
+                <button type="button" class="screen-trigger" data-lightbox-src="assets/game-dark.png" data-lightbox-alt="Gridline gameplay screen in true-black AMOLED Dark mode" data-lightbox-caption="Gameplay · AMOLED Dark">
+                  <img src="assets/game-dark.png" alt="Gridline gameplay screen in true-black AMOLED Dark mode with Auto Candidates and Hint highlight" width="427" height="960" loading="lazy">
+                </button>
+                <figcaption class="screen-caption">Gameplay · AMOLED</figcaption>
+              </figure>
+
+              <figure class="screen-card">
+                <button type="button" class="screen-trigger" data-lightbox-src="assets/candidate-light.png" data-lightbox-alt="Gridline Candidate mode with dashed cobalt keypad outline" data-lightbox-caption="Candidate Mode · Light">
+                  <img src="assets/candidate-light.png" alt="Gridline Candidate input mode with dashed cobalt keypad outline and identical number highlights" width="427" height="960" loading="lazy">
+                </button>
+                <figcaption class="screen-caption">Candidate Mode · Light</figcaption>
+              </figure>
+
+              <figure class="screen-card">
+                <button type="button" class="screen-trigger" data-lightbox-src="assets/settings-dark.png" data-lightbox-alt="Gridline Settings screen in true-black AMOLED Dark mode" data-lightbox-caption="Settings · AMOLED Dark">
+                  <img src="assets/settings-dark.png" alt="Gridline Settings screen in true-black AMOLED Dark mode with highlight, assist, sound, haptic, and theme controls" width="427" height="960" loading="lazy">
+                </button>
+                <figcaption class="screen-caption">Settings · AMOLED</figcaption>
+              </figure>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3: What Ships Today -->
+      <section id="features" class="section">
+        <div class="container section-stack">
+          <div class="section-head section-head-split">
+            <div>
+              <span class="kicker">03 / Capabilities</span>
+              <h2 class="section-title">Everything you need. Nothing loud.</h2>
+            </div>
+            <p class="section-lead">
+              Built in Kotlin Multiplatform and Compose with zero network permissions and zero background clutter.
+            </p>
+          </div>
+
+          <div class="features-grid">
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <rect x="3" y="3" width="7" height="7" rx="1"/>
+                  <rect x="14" y="3" width="7" height="7" rx="1"/>
+                  <rect x="3" y="14" width="7" height="7" rx="1"/>
+                  <rect x="14" y="14" width="7" height="7" rx="1"/>
+                </svg>
+              </div>
+              <h3 class="feature-title">Three Graded Difficulties</h3>
+              <p class="feature-desc">Easy, Medium, and Hard puzzles carved with 180° rotational symmetry, unique solutions, and human-logic grading.</p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <path d="M12 20h9"/>
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>
+                </svg>
+              </div>
+              <h3 class="feature-title">Normal &amp; Candidate Modes</h3>
+              <p class="feature-desc">Sliding toggle separates committed Normal digits from Candidate notes, with dashed keypad outlines so you never mis-tap.</p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <path d="M4 6h16M4 12h16M4 18h10"/>
+                  <circle cx="18" cy="18" r="2"/>
+                </svg>
+              </div>
+              <h3 class="feature-title">Auto Candidates &amp; Counts</h3>
+              <p class="feature-desc">Optional Settings toggles display live legal Candidates and remaining unplaced digit counts beneath the keypad.</p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <rect x="3" y="3" width="18" height="18" rx="2"/>
+                  <path d="M3 9h18M9 3v18"/>
+                </svg>
+              </div>
+              <h3 class="feature-title">Configurable Highlights</h3>
+              <p class="feature-desc">Independently toggle Row, Column, 3×3 Box, and Identical Number highlights to match how you read the board.</p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="9"/>
+                  <path d="m8.5 12 2.5 2.5 4.5-5"/>
+                </svg>
+              </div>
+              <h3 class="feature-title">Check &amp; Smart Hints</h3>
+              <p class="feature-desc">Enable Auto-check, run manual Check across Cell, Row, Column, or 3×3 Box, or request a logical Hint when stuck.</p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <path d="M3 3v18h18"/>
+                  <path d="m7 14 4-4 4 3 5-6"/>
+                </svg>
+              </div>
+              <h3 class="feature-title">Replay-Safe Stats &amp; Audio</h3>
+              <p class="feature-desc">Tracks solves, best times, and saved Seeds without double-counting replays, paired with subtle chime and haptic toggles.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: Deterministic Seed Sharing -->
+      <section id="share" class="section">
+        <div class="container share-grid">
+          <div class="share-copy">
+            <span class="kicker">04 / Deterministic Boards</span>
+            <h2 class="section-title">Share a board, not an account.</h2>
+            <p class="section-lead-lg">
+              Every board is generated on-device from an 8-character Seed using our frozen <code style="font-family:var(--font-mono);font-size:0.9em;">v1</code> engine. Share the Seed code with a friend and solve the exact same puzzle—no server required.
+            </p>
+          </div>
+
+          <div>
+            <div class="share-card">
+              <div class="share-card-head">
+                <span class="share-card-title">Share Seed</span>
+                <div class="seed-tabs" role="group" aria-label="Sample difficulty seed">
+                  <button type="button" class="seed-tab" data-seed-tier="easy" aria-pressed="false">Easy</button>
+                  <button type="button" class="seed-tab" data-seed-tier="medium" aria-pressed="false">Medium</button>
+                  <button type="button" class="seed-tab" data-seed-tier="hard" aria-pressed="true">Hard</button>
+                </div>
+              </div>
+
+              <div class="share-row">
+                <div class="share-row-text">
+                  <span class="share-row-label">Puzzle Seed · <span id="showcase-seed-meta">26 Givens · Hidden Triple</span></span>
+                  <span class="share-row-value" id="showcase-seed-code">H-7K2M9Q</span>
+                </div>
+                <button id="showcase-copy-code" type="button" class="copy-btn">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                  <span class="copy-label">Copy</span>
+                </button>
+              </div>
+
+              <div class="share-row">
+                <div class="share-row-text">
+                  <span class="share-row-label">Share Message</span>
+                  <span class="share-row-value is-message" id="showcase-seed-message">Gridline Hard · Seed H-7K2M9Q</span>
+                </div>
+                <button id="showcase-copy-message" type="button" class="copy-btn">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                  <span class="copy-label">Copy</span>
+                </button>
+              </div>
+
+              <p class="share-footnote">
+                Enter any <strong>E-</strong>, <strong>M-</strong>, or <strong>H-</strong> Seed in Home’s <strong>#</strong> button to load the identical board on any device. Non-repeating history skips Seeds you’ve already seen.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 5: Closing CTA -->
+      <section id="download" class="cta-section">
+        <div class="container cta-inner">
+          <img src="assets/logo.png" alt="Gridline app icon" class="cta-logo" width="56" height="56">
+          <h2 class="display-title">Ready for a quieter puzzle?</h2>
+          <p class="cta-subcopy">Free, open-source, and built to stay out of your way.</p>
+
+          <div class="cta-actions">
+            <a href="https://github.com/manojvignesh/Gridline/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary" id="footer-primary-cta">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v12"/>
+                <path d="m7 10 5 5 5-5"/>
+                <path d="M5 20h14"/>
+              </svg>
+              <span id="footer-download-label">Download Gridline v0.2.1</span>
+            </a>
+            <a href="https://github.com/manojvignesh/Gridline/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" id="footer-secondary-cta">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M15 3h6v6"/>
+                <path d="M10 14 21 3"/>
+                <path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>
+              </svg>
+              <span>GitHub Releases</span>
+            </a>
+          </div>
+
+          <span class="cta-meta">MIT License · Android 7.0+ · Zero network permissions</span>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>Gridline · Offline-first Sudoku by Manoj Vignesh</span>
+        <div class="footer-links">
+          <a href="https://github.com/manojvignesh/Gridline" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/manojvignesh/Gridline/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/manojvignesh/Gridline/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+          <a href="https://github.com/manojvignesh/Gridline/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Screenshot Lightbox -->
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-caption" hidden>
+    <div class="lightbox-dialog">
+      <img id="lightbox-img" class="lightbox-img" src="" alt="">
+      <div class="lightbox-bar">
+        <span id="lightbox-caption"></span>
+        <button id="lightbox-close" type="button" class="lightbox-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

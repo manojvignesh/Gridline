@@ -46,6 +46,7 @@
   </p>
 
   <p>
+    <a href="https://manojvignesh.github.io/Gridline/">Website</a> •
     <a href="#why-gridline">Why Gridline?</a> •
     <a href="#app-showcase">Showcase</a> •
     <a href="#core-features--gameplay">Features</a> •
