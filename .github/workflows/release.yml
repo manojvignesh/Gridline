@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - gradle.properties
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version from gradle.properties
+        id: version
+        run: |
+          git fetch --tags --force
+          VERSION="$(sed -n 's/^gridline\.versionName *= *\([^[:space:]]*\).*$/\1/p' gradle.properties | head -n 1)"
+          if [[ -z "$VERSION" ]]; then
+            echo "Could not find gridline.versionName in gradle.properties" >&2
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists; skipping release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "New version detected: ${TAG}"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 21
+        if: steps.version.outputs.skip != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        if: steps.version.outputs.skip != 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make scripts executable
+        if: steps.version.outputs.skip != 'true'
+        run: chmod +x gradlew scripts/*.sh
+
+      - name: Decode release keystore (if configured)
+        id: keystore
+        if: steps.version.outputs.skip != 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/release-keystore.jks"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            echo "path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests & build release APK
+        if: steps.version.outputs.skip != 'true'
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./scripts/build_release.sh
+
+      - name: Prepare release APK
+        id: artifact
+        if: steps.version.outputs.skip != 'true'
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          SIGNED_APK="composeApp/build/outputs/apk/release/Gridline-v${VERSION}-release.apk"
+          UNSIGNED_APK="composeApp/build/outputs/apk/release/Gridline-v${VERSION}-release-unsigned.apk"
+          if [[ -f "$SIGNED_APK" ]]; then
+            APK_NAME="Gridline-${TAG}-release.apk"
+            cp "$SIGNED_APK" "$APK_NAME"
+          elif [[ -f "$UNSIGNED_APK" ]]; then
+            APK_NAME="Gridline-${TAG}-release-unsigned.apk"
+            cp "$UNSIGNED_APK" "$APK_NAME"
+          else
+            echo "Expected release APK not found for version ${VERSION}" >&2
+            exit 1
+          fi
+          echo "apk=$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release with auto-generated notes
+        if: steps.version.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          APK_NAME="${{ steps.artifact.outputs.apk }}"
+          gh release create "$TAG" "$APK_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "Gridline $TAG" \
+            --generate-notes
