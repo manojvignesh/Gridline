@@ -127,7 +127,7 @@ Every board in Gridline is generated on-device in pure Kotlin from a short 8-cha
 
 ```mermaid
 flowchart TD
-    Seed["Canonical Seed\n(e.g. M-8Q3X7T)"] --> Prefix["Prefix with Engine Version\n&quot;v1:&quot; + seed"]
+    Seed["Canonical Seed\n(e.g. M-8Q3X7T)"] --> Prefix["Prefix with Engine Version\n(v1: + seed)"]
     Prefix --> Hash["FNV-1a 64-bit Hash\n(SeedCodec.hashToSeed)"]
     Hash --> PRNG["SplitMix64 PRNG\n(Explicit ULong • unbiased nextInt)"]
     PRNG --> Solve["Generate Full Solved Grid\n(SudokuSolver.solveFirst)"]
@@ -267,17 +267,6 @@ adb install -r composeApp/build/outputs/apk/debug/Gridline-v0.2.1-debug.apk
 1. Branch off `main`, make your changes, and run `./scripts/verify.sh`.
 2. Open a Pull Request — `.github/workflows/ci.yml` runs all unit tests, builds the debug APK, and uploads `gridline-debug-apk` as a 14-day artifact.
 3. When cutting a release, bump the version in `gradle.properties` using `./scripts/bump_version.sh vX.Y.Z`. Merging to `main` triggers `.github/workflows/release.yml`, skips if tag `vX.Y.Z` already exists, builds `Gridline-vX.Y.Z-release.apk`, and publishes a GitHub Release with auto-generated notes.
-
-### Release Signing Secrets
-
-Configure these optional repository secrets in GitHub (**Settings → Secrets and variables → Actions**) for signed release APKs:
-
-| Secret | Description |
-| :--- | :--- |
-| `ANDROID_KEYSTORE_BASE64` | Base64-encoded `.jks` / `.keystore` file |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
-| `ANDROID_KEY_ALIAS` | Signing key alias |
-| `ANDROID_KEY_PASSWORD` | Signing key password |
 
 Before sending a PR, please review [AGENTS.md](AGENTS.md) — especially the **Frozen `v1` Deterministic Engine** invariant and terminology standards.
 
