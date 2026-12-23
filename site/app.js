@@ -118,8 +118,8 @@
       dark ? 'Switch to Alabaster Light mode' : 'Switch to AMOLED Dark mode'
     );
     themeToggleLabel.textContent = dark ? 'Alabaster' : 'AMOLED';
-    if (themeIconMoon) themeIconMoon.hidden = dark;
-    if (themeIconSun) themeIconSun.hidden = !dark;
+    if (themeIconMoon) themeIconMoon.toggleAttribute('hidden', dark);
+    if (themeIconSun) themeIconSun.toggleAttribute('hidden', !dark);
     if (themeColorMeta) themeColorMeta.setAttribute('content', dark ? '#000000' : '#F7F9FC');
   }
 

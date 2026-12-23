@@ -390,6 +390,11 @@ html.dark .theme-toggle:hover {
   font-size: 15px;
 }
 
+html.dark #theme-icon-moon,
+html:not(.dark) #theme-icon-sun {
+  display: none;
+}
+
 .nav-download {
   display: inline-flex;
   align-items: center;
